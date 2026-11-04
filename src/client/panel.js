@@ -367,6 +367,27 @@ function DiskPanel() {
       .finally(function () { setBusy(''); });
   }
 
+  function manualPlan(entry) {
+    if (!entry || typeof entry.path !== 'string' || entry.restricted === true) return;
+    setBusy('plan');
+    setNotice('');
+    jpost('/disk-ops/plan', {
+      manual: true,
+      items: [{ path: entry.path, size: typeof entry.size === 'number' ? entry.size : undefined }],
+    })
+      .then(function (data) {
+        var next = data && data.plan;
+        if (data && data.ok && next && next.items.length > 0) {
+          setPlan(next);
+        } else {
+          var reason = next && next.skipped && next.skipped[0] ? next.skipped[0].reason : '路径受保护或不可读';
+          setNotice('无法删除：' + ((data && (data.error || data.reason)) || reason));
+        }
+      })
+      .catch(function (problem) { setNotice('无法删除：' + problem); })
+      .finally(function () { setBusy(''); });
+  }
+
   function confirmPlan() {
     if (plan === null) return;
     setBusy('clean');
@@ -512,6 +533,15 @@ function DiskPanel() {
         rect.w > 70 && rect.h > 54
           ? h('text', { x: rect.x + 9, y: rect.y + 36, className: 'dsh-disk-cell-size' }, formatBytes(entry.size))
           : null,
+        !entry.restricted && entry.size > 0 && rect.w > 120 && rect.h > 70
+          ? h('g', {
+              className: 'dsh-disk-cell-del',
+              onClick: function (event) { event.stopPropagation(); manualPlan(entry); },
+            },
+              h('circle', { cx: rect.x + rect.w - 18, cy: rect.y + 18, r: 11 }),
+              h('text', { x: rect.x + rect.w - 18, y: rect.y + 23, 'text-anchor': 'middle', className: 'dsh-disk-del-x' }, '×'),
+            )
+          : null,
       );
     }));
   }
@@ -606,8 +636,15 @@ function DiskPanel() {
         }, busy === 'plan' ? '生成计划…' : '清理'),
       )
     : h('div', { className: 'dsh-disk-confirm' },
-        h('div', { className: 'dsh-disk-confirm-title' }, '将清理 ' + plan.items.length + ' 项 · ' + formatBytes(plan.total)),
-        h('div', { className: 'dsh-disk-confirm-sub' }, '移入废纸篓，可在 Finder 中放回；计划 10 分钟内有效。'),
+        h('div', { className: 'dsh-disk-confirm-title' },
+          (plan.manual === true ? '手动删除 ' : '将清理 ') + plan.items.length + ' 项 · ' + formatBytes(plan.total)),
+        plan.manual === true && plan.items[0]
+          ? h('div', { className: 'dsh-disk-confirm-path' }, truncatePath(plan.items[0].path, 58))
+          : null,
+        h('div', { className: 'dsh-disk-confirm-sub' },
+          plan.manual === true
+            ? '不在清理规则内；移入废纸篓后可在 Finder 中放回。'
+            : '移入废纸篓，可在 Finder 中放回；计划 10 分钟内有效。'),
         h('div', { className: 'dsh-disk-confirm-actions' },
           h('button', { className: 'dsh-disk-primary', type: 'button', disabled: busy !== '', onClick: confirmPlan },
             busy === 'clean' ? '清理中…' : '确认'),
@@ -678,6 +715,12 @@ function DiskPanel() {
             (current !== null && file.path.indexOf(current + '/') === 0) ? file.path.slice(current.length + 1) : file.path, 88)),
           h('button', { className: 'dsh-disk-link', type: 'button', title: '在树图中定位其父目录', onClick: function () { locate(file.path); } }, '定位'),
           h('button', { className: 'dsh-disk-link', type: 'button', onClick: function () { reveal(file.path); } }, '显示'),
+          h('button', {
+            className: 'dsh-disk-link dsh-disk-danger',
+            type: 'button',
+            title: '移入废纸篓',
+            onClick: function () { manualPlan({ path: file.path, size: file.size }); },
+          }, '删除'),
         );
       })
     : [];
@@ -737,7 +780,8 @@ function DiskPanel() {
       h('div', { className: 'dsh-disk-tip-hint' },
         tip.entry.restricted === true
           ? '受 macOS 隐私保护，不可展开'
-          : (tip.entry.is_dir ? '单击下钻 · 双击在 Finder 中显示' : '双击在 Finder 中显示')),
+          : (tip.entry.is_dir ? '单击下钻 · 双击在 Finder 中显示' : '双击在 Finder 中显示') +
+            (tip.entry.size > 0 && tip.entry.restricted !== true ? ' · 右上角 × 删除' : '')),
     ) : null,
     h('div', { className: 'dsh-disk-foot' },
       '体积按实际占用块计；父子目录不重复累加；缓存优先、后台刷新。',

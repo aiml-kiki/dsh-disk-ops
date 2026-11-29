@@ -39,6 +39,8 @@ plugin_manager install_bundle target="dsh-disk-ops@0.2.0" registry="https://regi
 
 发布流程、检查清单与市场索引见 [PUBLISH.md](PUBLISH.md)。
 
+插件市场索引：`https://cdn.jsdelivr.net/gh/aiml-kiki/dsh-disk-ops@main/market/index.json`
+
 ## 空间
 
 - 顶部 **可安全释放** Hero：一眼看到可回收量与项数；`全选安全项` 与 `查看清理清单` 分开。

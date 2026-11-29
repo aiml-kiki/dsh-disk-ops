@@ -87,7 +87,7 @@ plugin_manager install_bundle target="dsh-disk-ops@0.2.0" registry="https://regi
 ```
 
 - 本地发布包：`build/dsh-disk-ops-0.2.0.tgz`（52 files，5.1 MB）；npm 侧发布时的 shasum 为 `c72273fe90282828b7524549c886f5ff4bf56fac`。
-- 市场索引已更新到 `market/index.json`（0.2.0）。
+- 市场索引已更新到 `market/index.json`（0.2.0），可通过 jsDelivr 访问：`https://cdn.jsdelivr.net/gh/aiml-kiki/dsh-disk-ops@main/market/index.json`。在 DSH **设置 → 插件市场** 添加该 URL 即可。
 
 ## 上传 npm
 

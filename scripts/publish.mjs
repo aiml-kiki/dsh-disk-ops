@@ -67,9 +67,14 @@ if (!skipTests) {
 await rm(stage, { recursive: true, force: true });
 await mkdir(stage, { recursive: true });
 const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
-const entries = ['lib', 'bin', 'locale', 'icon.svg', 'docs', 'screenshots.json', 'README.md', 'DESIGN.md', 'PUBLISH.md', 'CHANGELOG.md', 'LICENSE'];
+const entries = ['lib', 'bin', 'locale', 'icon.svg', 'screenshots.json', 'README.md', 'DESIGN.md', 'PUBLISH.md', 'CHANGELOG.md', 'LICENSE'];
 for (const entry of entries) {
   await cp(join(root, entry), join(stage, entry), { recursive: true });
+}
+const publicDocs = ['home-0.2.png', 'dsh-0.2.png', 'artifacts-0.2.png'];
+await mkdir(join(stage, 'docs'), { recursive: true });
+for (const name of publicDocs) {
+  await cp(join(root, 'docs', name), join(stage, 'docs', name));
 }
 // `cordis.patch.yml` in the repository is overwritten by local installs.
 await cp(join(root, 'cordis.patch.publish.yml'), join(stage, 'cordis.patch.yml'));

@@ -67,6 +67,19 @@ node scripts/publish.mjs           # 构建 + 29 个测试 + 打包 + 校验
 plugin_manager install_bundle target="$PWD/build/dsh-disk-ops-0.2.0.tgz"
 ```
 
+## 0.2.1 发布状态（2026-11-29）
+
+- 0.2.1 已构建：`build/dsh-disk-ops-0.2.1.tgz`（28 files，约 534 KB），包含空间地图返回控件与脱敏 README 配图；发布包只带 3 张公开截图，不含内部设计稿。
+- npm 2FA 尚未完成，0.2.1 未发布；线上 `latest` 仍是 0.2.0。完成浏览器 2FA 后执行：
+
+```bash
+cd /Users/pason/Documents/deepseek-harness/default-workspace/disk-ops
+npm publish ./build/dsh-disk-ops-0.2.1.tgz \
+  --registry=https://registry.npmjs.org --access public
+```
+
+- 发布成功后再运行 `node scripts/market-index.mjs`，把市场索引切到 0.2.1，并提交 `market/index.json` / `market/awesome-dsh-plugin.yml`。
+
 ## 0.2.0 发布状态（2026-11-29）
 
 - **已发布到 npm**：`dsh-disk-ops@0.2.0`，`dist-tags.latest = 0.2.0`，发布账号 `pasonwang`。

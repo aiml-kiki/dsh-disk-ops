@@ -1,6 +1,6 @@
 {
   "name": "dsh-disk-ops",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Inspect macOS disk usage with a treemap and reviewed cleanup, plus DSH workspace health, session archive/pin, and a read-only artifact library.",
   "type": "module",
   "main": "lib/index.js",

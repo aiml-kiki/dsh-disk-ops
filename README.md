@@ -34,7 +34,7 @@ plugin_manager install_bundle target="$PWD"
 发布版（npm registry）：
 
 ```text
-plugin_manager install_bundle target="dsh-disk-ops@0.2.0" registry="https://registry.npmjs.org"
+plugin_manager install_bundle target="dsh-disk-ops@0.2.1" registry="https://registry.npmjs.org"
 ```
 
 发布流程、检查清单与市场索引见 [PUBLISH.md](PUBLISH.md)。

@@ -82,6 +82,17 @@ test('route rejects unknown paths with 404 JSON', async () => {
   assert.equal(response.body.ok, false);
 });
 
+test('/disk-ops/dsh degrades when DSH services are absent', async () => {
+  const { ctx, state } = createFakeContext();
+  apply(ctx, {});
+  const route = state.routes[0];
+  const response = makeResponse();
+  await route.handler({ url: '/disk-ops/dsh', method: 'GET' }, response.res);
+  assert.equal(response.status, 200);
+  assert.equal(response.body.ok, false);
+  assert.equal(response.body.error, 'dsh-unavailable');
+});
+
 test('/disk rules renders the builtin table', async () => {
   const { ctx, state } = createFakeContext();
   apply(ctx, {});

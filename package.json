@@ -1,7 +1,7 @@
 {
   "name": "dsh-disk-ops",
-  "version": "0.1.2",
-  "description": "Visualize disk usage with a treemap and reclaim macOS caches through a reviewed plan inside DeepSeek Harness.",
+  "version": "0.2.0",
+  "description": "Inspect macOS disk usage with a treemap and reviewed cleanup, plus DSH workspace health, session archive/pin, and a read-only artifact library.",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -22,7 +22,9 @@
     "DESIGN.md",
     "PUBLISH.md",
     "CHANGELOG.md",
-    "LICENSE"
+    "LICENSE",
+    "docs",
+    "screenshots.json"
   ],
   "engines": {
     "node": ">=22",
@@ -62,7 +64,11 @@
     "cleanup",
     "storage",
     "macos",
-    "treemap"
+    "treemap",
+    "dsh-session",
+    "dsh-artifacts",
+    "workspace",
+    "session"
   ],
   "author": "dsh-disk-ops contributors",
   "repository": {

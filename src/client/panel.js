@@ -1,29 +1,34 @@
 /**
- * Client half of dsh-disk-ops: the visualization panel.
+ * Client half of dsh-disk-ops.
  *
- * First-principles layout: one screen answers three questions —
- *   1. 空间去哪了：容量条 + 可下钻的 treemap（面积=占用，悬浮给路径/占比）
- *   2. 能清什么：按安全等级分组的建议，勾选即选
- *   3. 清得安全吗：内联计划 + 二次确认，默认移入废纸篓
+ * Two top-level surfaces:
+ *   空间      — capacity, treemap, cleanup basket and reviewed plans.
+ *   DSH 数据  — workspace health, session archive/pin, read-only artifact
+ *               library and a cache summary. No session/artifact deletion.
  *
- * Plain React.createElement: the bundle only requires `react` from the client
- * module table, and reuses the Host-tested pure functions (formatBytes,
- * layoutTreemap) through the shared inline block.
+ * Plain React.createElement only: the bundle is hand-assembled by
+ * scripts/build-client.mjs and reuses formatBytes / layoutTreemap.
  */
 
 var inject = ['slots'];
 
-var SAFETY_COLOR = {
-  safe: 'var(--dsh-disk-safe, #3f9b6d)',
-  probably: 'var(--dsh-disk-probably, #c9973f)',
-  risky: 'var(--dsh-disk-risky, #c25a5a)',
-  irreversible: 'var(--dsh-disk-risky, #c25a5a)',
+var CATEGORY_COLORS = {
+  '项目': '#5B7C99',
+  '包管理器': '#5B7C99',
+  '应用缓存': '#A8763E',
+  '日志': '#5E8C6A',
+  '开发工具': '#7D6F9E',
+  '其他': '#7A8794',
 };
 
-var CELL_COLORS = [
-  '#4d7ea8', '#5b8c6e', '#8a6f9e', '#a8763e', '#5f7f8f',
-  '#7a8a52', '#9a5f6f', '#4f6f8f', '#6d7f5a', '#8f6a4f',
-];
+var SAFETY_COLOR = {
+  safe: 'var(--dsw-alias-state-success-primary, #22c55e)',
+  probably: 'var(--dsw-alias-state-warn-primary, #f59e0b)',
+  risky: 'var(--dsw-alias-state-error-primary, #ef4444)',
+  irreversible: 'var(--dsw-alias-state-error-primary, #ef4444)',
+};
+
+var SAFETY_LABEL = { safe: '安全', probably: '谨慎', risky: '只报告', irreversible: '不可逆' };
 
 function ensureStyles() {
   var id = 'dsh-disk-ops-style';
@@ -33,9 +38,7 @@ function ensureStyles() {
   element.id = id;
   element.textContent = STYLES;
   document.head.appendChild(element);
-  return function () {
-    element.remove();
-  };
+  return function () { element.remove(); };
 }
 
 function shortName(name, max) {
@@ -49,9 +52,43 @@ function baseName(path) {
   return parts.length > 0 ? parts[parts.length - 1] : String(path || '');
 }
 
-function suggestionTitle(item) {
-  if (item.category === '应用缓存' && item.path) return baseName(item.path);
-  return item.category;
+function fileKind(path) {
+  var name = String(path || '').toLowerCase();
+  var dot = name.lastIndexOf('.');
+  var ext = dot >= 0 ? name.slice(dot + 1) : '';
+  if (['pdf'].includes(ext)) return 'PDF';
+  if (['doc', 'docx'].includes(ext)) return 'Word';
+  if (['xls', 'xlsx', 'csv'].includes(ext)) return '表格';
+  if (['ppt', 'pptx', 'key'].includes(ext)) return '演示';
+  if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'heic'].includes(ext)) return '图片';
+  if (['zip', 'tgz', 'gz', 'tar', 'rar', '7z'].includes(ext)) return '压缩包';
+  if (['mp4', 'mov', 'mkv', 'mp3', 'wav', 'm4a'].includes(ext)) return '媒体';
+  if (['pt', 'pth', 'ckpt', 'safetensors', 'bin', 'onnx'].includes(ext)) return '模型/数据';
+  if (['js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'py', 'go', 'rs', 'java', 'c', 'cc', 'cpp', 'h', 'sh', 'html', 'css', 'scss', 'json', 'yml', 'yaml'].includes(ext)) return '代码/配置';
+  if (['md', 'txt', 'rtf', 'log'].includes(ext)) return '文档';
+  if (ext === 'dmg' || ext === 'pkg') return '安装包';
+  return '文件';
+}
+
+function contentKind(item) {
+  if (item && item.category) return item.category;
+  var path = String((item && item.path) || '').toLowerCase();
+  if (!item || item.is_dir === false) return fileKind(path);
+  if (path.endsWith('/library/caches') || path.indexOf('/library/caches/') !== -1) return '应用缓存';
+  if (path.endsWith('/library/logs') || path.indexOf('/library/logs/') !== -1 || path.indexOf('/logs/') !== -1) return '日志';
+  if (path.indexOf('/node_modules') !== -1 || path.indexOf('/.next') !== -1 || path.indexOf('/dist') !== -1 ||
+      path.indexOf('/build') !== -1 || path.indexOf('/target/') !== -1 || path.indexOf('/deriveddata') !== -1 ||
+      path.indexOf('/.npm') !== -1 || path.indexOf('/.pnpm') !== -1 || path.indexOf('/.gradle') !== -1 ||
+      path.indexOf('/.m2') !== -1 || path.indexOf('/.cargo') !== -1 || path.indexOf('/.cache') !== -1) return '开发缓存';
+  if (path.endsWith('/library') || path.indexOf('/library/') !== -1) return '系统数据';
+  if (path.indexOf('/documents/') !== -1 || path.endsWith('/documents') || path.indexOf('/desktop/') !== -1 ||
+      path.indexOf('/downloads/') !== -1 || path.indexOf('/pictures/') !== -1 || path.indexOf('/movies/') !== -1 ||
+      path.indexOf('/music/') !== -1) return '用户文件';
+  return '项目数据';
+}
+
+function selectionTypeLabel(item) {
+  return contentKind(item) + ' · ' + (item && item.is_dir === false ? '文件' : '文件夹');
 }
 
 function truncatePath(path, max) {
@@ -60,6 +97,38 @@ function truncatePath(path, max) {
   var head = Math.max(8, Math.floor(max / 2));
   var tail = Math.max(8, max - head - 1);
   return path.slice(0, head) + '…' + path.slice(-tail);
+}
+
+function shortDate(value) {
+  if (!value) return '—';
+  var date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '—';
+  return (date.getMonth() + 1).toString().padStart(2, '0') + '-' + date.getDate().toString().padStart(2, '0');
+}
+
+function shortDateTime(value) {
+  if (!value) return '—';
+  var date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '—';
+  return shortDate(value) + ' ' + date.getHours().toString().padStart(2, '0') + ':' + date.getMinutes().toString().padStart(2, '0');
+}
+
+function pct(part, whole) {
+  if (!whole || whole <= 0) return '';
+  return Math.max(0.1, (part / whole) * 100).toFixed(1) + '%';
+}
+
+function categoryColor(category) {
+  return CATEGORY_COLORS[category] || CATEGORY_COLORS['其他'];
+}
+
+var DIRECTORY_COLORS = [
+  '#4F6F8F', '#3F7A76', '#6B7A43', '#966147',
+  '#6B5B8C', '#4A7D8F', '#7E5A68', '#567A55',
+];
+
+function directoryColor(index) {
+  return DIRECTORY_COLORS[Math.abs(index) % DIRECTORY_COLORS.length];
 }
 
 function jget(url) {
@@ -75,17 +144,107 @@ function jpost(url, body) {
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
   }).then(function (response) {
-    if (!response.ok) throw new Error('HTTP ' + response.status);
-    return response.json();
+    return response.json().then(function (data) {
+      if (!response.ok) {
+        var error = new Error((data && data.message) || ('HTTP ' + response.status));
+        error.payload = data;
+        throw error;
+      }
+      return data;
+    });
   });
 }
 
-function pct(part, whole) {
-  if (!whole || whole <= 0) return '';
-  return Math.max(0.1, (part / whole) * 100).toFixed(1) + '%';
+function toggleInSet(list, value) {
+  var next = {};
+  Object.keys(list || {}).forEach(function (key) { next[key] = true; });
+  if (next[value]) delete next[value];
+  else next[value] = true;
+  return next;
 }
 
-function DiskPanel() {
+function groupBy(list, key) {
+  var groups = [];
+  var index = {};
+  (list || []).forEach(function (item) {
+    var name = item[key] || '其他';
+    if (index[name] === undefined) {
+      index[name] = groups.length;
+      groups.push({ name: name, items: [] });
+    }
+    groups[index[name]].items.push(item);
+  });
+  return groups;
+}
+
+// ── shared shell ───────────────────────────────────────────────────────────
+
+function DiskPanel(props) {
+  var tabState = React.useState('space');
+  var tab = tabState[0];
+  var setTab = tabState[1];
+  var privacyState = React.useState(false);
+  var privacy = privacyState[0];
+  var setPrivacy = privacyState[1];
+  var statusState = React.useState(null);
+  var status = statusState[0];
+  var setStatus = statusState[1];
+  var uiWorkspace = props && props.uiWorkspace ? props.uiWorkspace : null;
+
+  React.useEffect(function () {
+    var alive = true;
+    jget('/disk-ops/status?t=' + Date.now())
+      .then(function (data) { if (alive) setStatus(data); })
+      .catch(function () {});
+    return function () { alive = false; };
+  }, []);
+
+  var disk = status && status.disk ? status.disk : null;
+  var usedPercent = disk && disk.total > 0 ? (disk.used / disk.total) * 100 : 0;
+
+  return h('div', { className: 'dsh-disk-root' + (privacy ? ' dsh-disk-private' : '') },
+    h('div', { className: 'dsh-disk-top' },
+      h('div', { className: 'dsh-disk-top-copy' },
+        h('div', { className: 'dsh-disk-title-row' },
+          h('div', { className: 'dsh-disk-title' }, '磁盘空间'),
+          disk !== null ? h('span', { className: 'dsh-disk-meta' },
+            formatBytes(disk.used) + ' 已用 · ' + formatBytes(disk.free) + ' 可用 · 共 ' + formatBytes(disk.total)) : null,
+        ),
+        h('div', { className: 'dsh-disk-tabs' },
+          h('button', {
+            type: 'button',
+            className: 'dsh-disk-tab' + (tab === 'space' ? ' on' : ''),
+            onClick: function () { setTab('space'); },
+          }, '空间'),
+          h('button', {
+            type: 'button',
+            className: 'dsh-disk-tab' + (tab === 'dsh' ? ' on' : ''),
+            onClick: function () { setTab('dsh'); },
+          }, 'DSH 数据'),
+        ),
+      ),
+      h('div', { className: 'dsh-disk-top-actions' },
+        tab === 'dsh'
+          ? h('button', {
+              type: 'button',
+              className: 'dsh-disk-soft',
+              onClick: function () { setPrivacy(!privacy); },
+            }, privacy ? '隐私模式：开' : '隐私模式：关')
+          : null,
+      ),
+    ),
+    h('div', { className: 'dsh-disk-capacity', title: '已用 ' + pct(disk ? disk.used : 0, disk ? disk.total : 0) },
+      h('div', { className: 'dsh-disk-capacity-fill', style: { width: Math.min(100, usedPercent) + '%' } }),
+    ),
+    tab === 'space'
+      ? h(SpaceView, { uiWorkspace: uiWorkspace })
+      : h(DshView, { uiWorkspace: uiWorkspace, privacy: privacy }),
+  );
+}
+
+// ── 空间 ───────────────────────────────────────────────────────────────────
+
+function SpaceView() {
   var stackState = React.useState([]);
   var stack = stackState[0];
   var setStack = stackState[1];
@@ -107,6 +266,9 @@ function DiskPanel() {
   var bigState = React.useState(null);
   var big = bigState[0];
   var setBig = bigState[1];
+  var auditState = React.useState([]);
+  var audit = auditState[0];
+  var setAudit = auditState[1];
 
   var selectedState = React.useState({});
   var selected = selectedState[0];
@@ -114,6 +276,9 @@ function DiskPanel() {
   var planState = React.useState(null);
   var plan = planState[0];
   var setPlan = planState[1];
+  var resultState = React.useState(null);
+  var result = resultState[0];
+  var setResult = resultState[1];
   var noticeState = React.useState('');
   var notice = noticeState[0];
   var setNotice = noticeState[1];
@@ -123,35 +288,35 @@ function DiskPanel() {
   var pendingState = React.useState(true);
   var pending = pendingState[0];
   var setPending = pendingState[1];
-  var filterState = React.useState('all');
-  var filter = filterState[0];
-  var setFilter = filterState[1];
-  var kindState = React.useState('all');
-  var kindFilter = kindState[0];
-  var setKindFilter = kindState[1];
-  var scopeState = React.useState('all');
-  var sugScope = scopeState[0];
-  var setSugScope = scopeState[1];
+  var safetyState = React.useState('all');
+  var safetyFilter = safetyState[0];
+  var setSafetyFilter = safetyState[1];
+  var sugScopeState = React.useState('here');
+  var sugScope = sugScopeState[0];
+  var setSugScope = sugScopeState[1];
   var queryState = React.useState('');
   var query = queryState[0];
   var setQuery = queryState[1];
   var bigScopeState = React.useState('home');
   var bigScope = bigScopeState[0];
   var setBigScope = bigScopeState[1];
+  var tableTabState = React.useState('contents');
+  var tableTab = tableTabState[0];
+  var setTableTab = tableTabState[1];
   var homePathState = React.useState('');
   var homePath = homePathState[0];
   var setHomePath = homePathState[1];
-  var hoverState = React.useState('');
-  var hoverKey = hoverState[0];
-  var setHoverKey = hoverState[1];
-  var highlightState = React.useState('');
-  var highlight = highlightState[0];
-  var setHighlight = highlightState[1];
   var tipState = React.useState(null);
   var tip = tipState[0];
   var setTip = tipState[1];
-
+  var highlightState = React.useState('');
+  var highlight = highlightState[0];
+  var setHighlight = highlightState[1];
+  var locatedState = React.useState('');
+  var located = locatedState[0];
+  var setLocated = locatedState[1];
   var clickTimer = React.useRef(null);
+  var railRef = React.useRef(null);
   var searchRef = React.useRef(null);
   var queryRef = React.useRef('');
   queryRef.current = query;
@@ -159,28 +324,19 @@ function DiskPanel() {
   React.useEffect(function () {
     function onKey(event) {
       if (event.key === 'Escape') {
-        if (queryRef.current !== '') {
-          setQuery('');
-          event.preventDefault();
-          return;
-        }
+        if (queryRef.current !== '') { setQuery(''); event.preventDefault(); return; }
         setStack(function (prev) { return prev.length === 0 ? prev : prev.slice(0, prev.length - 1); });
         return;
       }
       if (event.key === '/' && searchRef.current !== null) {
         var tag = event.target && event.target.tagName;
-        if (tag !== 'INPUT' && tag !== 'TEXTAREA') {
-          event.preventDefault();
-          searchRef.current.focus();
-        }
+        if (tag !== 'INPUT' && tag !== 'TEXTAREA') { event.preventDefault(); searchRef.current.focus(); }
       }
     }
     window.addEventListener('keydown', onKey);
     return function () { window.removeEventListener('keydown', onKey); };
   }, []);
 
-  // Report: render whichever cache exists immediately, then refresh in the
-  // background when it is stale. No blank screen, no waiting on `du`.
   React.useEffect(function () {
     var alive = true;
     setPending(true);
@@ -196,15 +352,11 @@ function DiskPanel() {
           setRefreshing(true);
           jget('/disk-ops/report?' + base + 'refresh=1&t=' + Date.now())
             .then(function (fresh) { if (alive) setReport(fresh); })
-            .catch(function () { /* keep the cached view */ })
+            .catch(function () {})
             .finally(function () { if (alive) setRefreshing(false); });
         }
       })
-      .catch(function (problem) {
-        if (!alive) return;
-        setError(String(problem.message || problem));
-        setPending(false);
-      });
+      .catch(function (problem) { if (!alive) return; setError(String(problem.message || problem)); setPending(false); });
     return function () { alive = false; };
   }, [current]);
 
@@ -212,7 +364,7 @@ function DiskPanel() {
     setSugScope('here');
     setBigScope(current === null ? 'home' : 'here');
     setQuery('');
-    setHoverKey('');
+    setHighlight('');
   }, [current]);
 
   React.useEffect(function () {
@@ -230,12 +382,6 @@ function DiskPanel() {
   }, [current, bigScope]);
 
   React.useEffect(function () {
-    if (highlight === '') return undefined;
-    var timer = setTimeout(function () { setHighlight(''); }, 4000);
-    return function () { clearTimeout(timer); };
-  }, [highlight]);
-
-  React.useEffect(function () {
     var alive = true;
     jget('/disk-ops/suggestions?t=' + Date.now())
       .then(function (data) {
@@ -251,9 +397,29 @@ function DiskPanel() {
     return function () { alive = false; };
   }, []);
 
+  function loadAudit() {
+    jget('/disk-ops/audit?limit=4&t=' + Date.now())
+      .then(function (data) { setAudit(data && Array.isArray(data.entries) ? data.entries : []); })
+      .catch(function () {});
+  }
+  React.useEffect(function () { loadAudit(); }, []);
+
+  React.useEffect(function () {
+    if (highlight === '') return undefined;
+    var timer = setTimeout(function () { setHighlight(''); }, 4000);
+    return function () { clearTimeout(timer); };
+  }, [highlight]);
+
+  React.useEffect(function () {
+    if (located === '') return undefined;
+    var timer = setTimeout(function () { setLocated(''); }, 6000);
+    return function () { clearTimeout(timer); };
+  }, [located]);
+
   function refreshAll() {
     setRefreshing(true);
     setPlan(null);
+    setResult(null);
     setNotice('');
     var base = current === null ? '' : 'path=' + encodeURIComponent(current) + '&';
     jget('/disk-ops/report?' + base + 'refresh=1&t=' + Date.now())
@@ -263,39 +429,30 @@ function DiskPanel() {
     jget('/disk-ops/suggestions?refresh=1&t=' + Date.now())
       .then(function (data) { setSuggestions(data); })
       .catch(function () {});
-    var bigParams = '?t=' + Date.now() + (bigScope === 'here' && current !== null ? '&path=' + encodeURIComponent(current) : '');
-    jget('/disk-ops/big' + bigParams)
-      .then(function (data) { setBig(data); })
-      .catch(function () {});
+    var params = '?t=' + Date.now() + (bigScope === 'here' && current !== null ? '&path=' + encodeURIComponent(current) : '');
+    jget('/disk-ops/big' + params).then(function (data) { setBig(data); }).catch(function () {});
+    loadAudit();
   }
 
   function enter(entry) {
     if (!entry || entry.is_dir !== true) return;
-    if (entry.restricted === true) {
-      setNotice('受 macOS 隐私保护，不能展开（体积仍可查看）');
-      return;
-    }
+    if (entry.restricted === true) { setNotice('受 macOS 隐私保护，不能展开（体积仍可查看）'); return; }
     setStack(stack.concat([{ name: entry.name, path: entry.path }]));
   }
 
-  function back() {
-    if (stack.length === 0) return;
-    setStack(stack.slice(0, stack.length - 1));
+  function openForCleanup(entry) {
+    if (!entry || entry.is_dir !== true) return;
+    setSugScope('here');
+    enter(entry);
+    if (railRef.current) setTimeout(function () { railRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 220);
   }
 
-  function goTo(index) {
-    setStack(index < 0 ? [] : stack.slice(0, index + 1));
-  }
-
-  function reveal(path) {
-    jpost('/disk-ops/reveal', { path: path }).catch(function () {});
-  }
+  function back() { if (stack.length > 0) setStack(stack.slice(0, stack.length - 1)); }
+  function goTo(index) { setStack(index < 0 ? [] : stack.slice(0, index + 1)); }
+  function reveal(path) { jpost('/disk-ops/reveal', { path: path }).catch(function (problem) { setNotice('定位失败：' + problem.message); }); }
 
   function locate(path) {
-    if (!homePath || path.indexOf(homePath + '/') !== 0) {
-      setNotice('只能定位家目录内的项目');
-      return;
-    }
+    if (!homePath || path.indexOf(homePath + '/') !== 0) { setNotice('只能定位家目录内的项目'); return; }
     var parts = path.slice(homePath.length + 1).split('/');
     var acc = homePath;
     var next = [];
@@ -305,77 +462,103 @@ function DiskPanel() {
     }
     setStack(next);
     setHighlight(path);
+    setLocated(path);
+    setNotice('已定位：' + truncatePath(path, 72));
+    setTimeout(function () {
+      var nodes = document.querySelectorAll('[data-dsh-path]');
+      for (var index = 0; index < nodes.length; index += 1) {
+        if (nodes[index].getAttribute('data-dsh-path') === path) {
+          if (typeof nodes[index].scrollIntoView === 'function') nodes[index].scrollIntoView({ block: 'center', behavior: 'smooth' });
+          break;
+        }
+      }
+    }, 120);
   }
 
   function onCellClick(entry) {
     if (clickTimer.current !== null) clearTimeout(clickTimer.current);
-    clickTimer.current = setTimeout(function () {
-      clickTimer.current = null;
-      enter(entry);
-    }, 220);
+    clickTimer.current = setTimeout(function () { clickTimer.current = null; enter(entry); }, 220);
+  }
+  function onCellDouble(entry) {
+    if (clickTimer.current !== null) { clearTimeout(clickTimer.current); clickTimer.current = null; }
+    reveal(entry.path);
   }
 
-  function onCellDouble(entry) {
-    if (clickTimer.current !== null) {
-      clearTimeout(clickTimer.current);
-      clickTimer.current = null;
-    }
-    reveal(entry.path);
+  function selectionOf(item) {
+    return {
+      path: item.path,
+      size: typeof item.size === 'number' ? item.size : 0,
+      manual: item.kind === 'entry'
+        ? item.manual !== false
+        : !(item.action === 'trash' && item.deletable !== false && item.size !== null),
+      name: item.name || baseName(item.path),
+      is_dir: item.is_dir !== false,
+      category: item.category || '',
+      safety: item.safety || '',
+      source: item.kind === 'entry' ? 'manual' : 'suggestion',
+    };
+  }
+
+  function removeSelected(path) {
+    var next = {};
+    Object.keys(selected).forEach(function (key) { next[key] = selected[key]; });
+    delete next[path];
+    setSelected(next);
+    setPlan(null);
+    setResult(null);
   }
 
   function toggle(item) {
     var next = {};
     Object.keys(selected).forEach(function (key) { next[key] = selected[key]; });
     if (next[item.path]) delete next[item.path];
-    else next[item.path] = {
-      path: item.path,
-      size: typeof item.size === 'number' ? item.size : 0,
-      manual: item.kind === 'entry'
-        ? item.manual !== false
-        : !(item.action === 'trash' && item.deletable !== false && item.size !== null),
-    };
+    else next[item.path] = selectionOf(item);
     setSelected(next);
     setPlan(null);
+    setResult(null);
   }
 
-  function selectedItems() {
-    return Object.keys(selected).map(function (key) { return selected[key]; });
-  }
-
-  function selectSafe() {
+  function toggleAllTable() {
     var next = {};
-    scopeItems.forEach(function (item) {
-      var eligible = item.kind === 'entry'
-        ? item.safety === 'safe' && item.manual !== true && typeof item.size === 'number'
-        : item.safety === 'safe' && item.action === 'trash' && item.deletable !== false && item.size !== null;
-      if (!eligible) return;
-      next[item.path] = { path: item.path, size: item.size, manual: item.kind === 'entry' ? item.manual === true : false };
+    Object.keys(selected).forEach(function (key) { next[key] = selected[key]; });
+    var allSelected = tableSelectable.length > 0 && tableSelectable.every(function (item) { return next[item.path] !== undefined; });
+    tableSelectable.forEach(function (item) {
+      if (allSelected) delete next[item.path];
+      else next[item.path] = selectionOf(item);
     });
     setSelected(next);
     setPlan(null);
+    setResult(null);
   }
 
-  function clearSelection() {
-    setSelected({});
+  function selectedItems() { return Object.keys(selected).map(function (key) { return selected[key]; }); }
+
+  function selectSafe() {
+    var next = {};
+    scopeList.forEach(function (item) {
+      if (item.safety !== 'safe' || item.action !== 'trash' || item.deletable === false || item.size === null) return;
+      next[item.path] = { path: item.path, size: item.size, manual: false };
+    });
+    setSelected(next);
     setPlan(null);
+    setResult(null);
   }
+
+  function clearSelection() { setSelected({}); setPlan(null); setResult(null); }
 
   function startPlan() {
     var items = selectedItems();
     if (items.length === 0) return;
     setBusy('plan');
     setNotice('');
+    setResult(null);
     var manual = items.some(function (item) { return item.manual === true; });
     jpost('/disk-ops/plan', { items: items, manual: manual })
       .then(function (data) {
-        if (data && data.ok) {
-          setPlan(data.plan);
-          setNotice('');
-        } else {
-          setNotice('生成计划失败：' + ((data && data.error) || '未知错误'));
-        }
+        if (data && data.ok) setPlan(data.plan);
+        else setNotice('生成计划失败：' + ((data && data.error) || '未知错误'));
       })
-      .catch(function (problem) { setNotice('生成计划失败：' + problem); })
+      .catch(function (problem) { setNotice('生成计划失败：' + problem.message); })
       .finally(function () { setBusy(''); });
   }
 
@@ -383,20 +566,20 @@ function DiskPanel() {
     if (!entry || typeof entry.path !== 'string' || entry.restricted === true) return;
     setBusy('plan');
     setNotice('');
+    setResult(null);
     jpost('/disk-ops/plan', {
       manual: true,
       items: [{ path: entry.path, size: typeof entry.size === 'number' ? entry.size : undefined }],
     })
       .then(function (data) {
         var next = data && data.plan;
-        if (data && data.ok && next && next.items.length > 0) {
-          setPlan(next);
-        } else {
+        if (data && data.ok && next && next.items.length > 0) setPlan(next);
+        else {
           var reason = next && next.skipped && next.skipped[0] ? next.skipped[0].reason : '路径受保护或不可读';
           setNotice('无法删除：' + ((data && (data.error || data.reason)) || reason));
         }
       })
-      .catch(function (problem) { setNotice('无法删除：' + problem); })
+      .catch(function (problem) { setNotice('无法删除：' + problem.message); })
       .finally(function () { setBusy(''); });
   }
 
@@ -410,56 +593,51 @@ function DiskPanel() {
     })
       .then(function (data) {
         if (data && data.ok) {
-          var result = data.result || { trashed: [], total: 0, skipped: [] };
-          setNotice('已移入废纸篓 ' + result.trashed.length + ' 项 · ' + formatBytes(result.total) +
-            (result.skipped.length > 0 ? '，跳过 ' + result.skipped.length + ' 项（内容已变化）' : ''));
+          var execution = data.result || { trashed: [], total: 0, skipped: [] };
+          setResult(execution);
           setSelected({});
           setPlan(null);
           setReport(null);
           refreshAll();
+          loadAudit();
         } else {
           setNotice('清理失败：' + ((data && (data.error || data.reason)) || '未知错误'));
         }
       })
-      .catch(function (problem) { setNotice('清理失败：' + problem); })
+      .catch(function (problem) { setNotice('清理失败：' + problem.message); })
       .finally(function () { setBusy(''); });
   }
 
   var disk = report && report.disk ? report.disk : null;
-  var usedPercent = disk && disk.total > 0 ? (disk.used / disk.total) * 100 : 0;
   var entries = report && Array.isArray(report.entries) ? report.entries : [];
   var sized = entries.filter(function (entry) { return typeof entry.size === 'number' && entry.size > 0; });
   var total = report && typeof report.total === 'number' ? report.total : 0;
 
-  var header = h('div', { className: 'dsh-disk-header' },
-    h('div', { className: 'dsh-disk-headline' },
-      h('span', { className: 'dsh-disk-title' }, '磁盘空间'),
-      disk !== null ? h('span', { className: 'dsh-disk-meta' },
-        formatBytes(disk.used) + ' 已用 · ' + formatBytes(disk.free) + ' 可用 · 共 ' + formatBytes(disk.total)) : null,
-    ),
-    h('div', { className: 'dsh-disk-head-actions' },
-      refreshing ? h('span', { className: 'dsh-disk-pulse' }, '更新中…') : null,
-      h('button', { className: 'dsh-disk-ghost', type: 'button', onClick: refreshAll, disabled: refreshing }, '刷新'),
-    ),
-  );
-
-  var bar = h('div', { className: 'dsh-disk-bar', title: '已用 ' + pct(disk ? disk.used : 0, disk ? disk.total : 0) },
-    h('div', { className: 'dsh-disk-bar-used', style: { width: Math.min(100, usedPercent) + '%' } }),
-  );
-
-  var reclaim = suggestions && typeof suggestions.reclaimable === 'number' ? suggestions.reclaimable : 0;
-  var safeSum = 0;
-  var cautionSum = 0;
   var suggestionList = suggestions && Array.isArray(suggestions.suggestions) ? suggestions.suggestions : [];
-  suggestionList.forEach(function (item) {
-    if (item.action !== 'trash' || item.deletable === false || item.size === null) return;
-    if (item.safety === 'safe') safeSum += item.size;
-    else cautionSum += item.size;
-  });
+
+  function underPath(target, base) {
+    return base === null || target === base || target.indexOf(base + '/') === 0;
+  }
+  function statsOf(list) {
+    var stats = { count: 0, sum: 0, safeCount: 0, safeSum: 0, cautionCount: 0, cautionSum: 0 };
+    list.forEach(function (item) {
+      if (item.action !== 'trash' || item.deletable === false || item.size === null) return;
+      stats.count += 1;
+      stats.sum += item.size;
+      if (item.safety === 'safe') { stats.safeCount += 1; stats.safeSum += item.size; }
+      else { stats.cautionCount += 1; stats.cautionSum += item.size; }
+    });
+    return stats;
+  }
+  var hereList = current === null ? suggestionList : suggestionList.filter(function (item) { return underPath(item.path, current); });
+  var allStats = statsOf(suggestionList);
+  var hereStats = statsOf(hereList);
+  var scopeList = sugScope === 'here' ? hereList : suggestionList;
+  var scopeStats = sugScope === 'here' ? hereStats : allStats;
+  var scopeLabel = sugScope === 'here' ? (current === null ? '家目录' : '当前目录') : '全部建议';
 
   var ruleByPath = {};
   suggestionList.forEach(function (item) { if (item.size !== null) ruleByPath[item.path] = item; });
-  var safetyLabel = { safe: '安全', probably: '谨慎', risky: '只报告', irreversible: '不可逆' };
 
   var levelItems = entries
     .filter(function (entry) { return typeof entry.size === 'number' && entry.size > 0 && entry.restricted !== true; })
@@ -474,108 +652,108 @@ function DiskPanel() {
         safety: rule ? rule.safety : '',
         category: rule ? rule.category : '',
         manual: !(rule !== undefined && rule.action === 'trash' && rule.deletable !== false),
+        restricted: entry.restricted === true,
       };
     });
 
-  var scopeItems = sugScope === 'here' ? levelItems : suggestionList;
   var queryLower = query.trim().toLowerCase();
-  var visible = scopeItems.filter(function (item) {
-    if (sugScope === 'here') {
-      if (kindFilter === 'dir' && item.is_dir !== true) return false;
-      if (kindFilter === 'file' && item.is_dir === true) return false;
-    } else if (filter !== 'all' && item.safety !== filter) {
-      return false;
-    }
+  var visible = scopeList.filter(function (item) {
+    if (item.action !== 'trash' || item.deletable === false || item.size === null) return false;
+    if (safetyFilter !== 'all' && item.safety !== safetyFilter) return false;
     if (queryLower === '') return true;
     return ((item.category || '') + ' ' + item.path + ' ' + (item.name || '')).toLowerCase().indexOf(queryLower) !== -1;
   });
+  var groups = groupBy(visible, 'category');
+  var selectedList = selectedItems();
+  var selectedTotal = selectedList.reduce(function (sum, item) { return sum + (item.size || 0); }, 0);
+  var selectedOutside = sugScope === 'here' ? selectedList.filter(function (item) { return !underPath(item.path, current); }).length : 0;
+  var selectedKindsMap = {};
+  selectedList.forEach(function (item) {
+    var kind = contentKind(item);
+    if (!selectedKindsMap[kind]) selectedKindsMap[kind] = { label: kind, count: 0, bytes: 0 };
+    selectedKindsMap[kind].count += 1;
+    selectedKindsMap[kind].bytes += item.size || 0;
+  });
+  var selectedKinds = Object.keys(selectedKindsMap).map(function (key) { return selectedKindsMap[key]; })
+    .sort(function (a, b) { return b.bytes - a.bytes; });
+  var selectedKindSummary = selectedKinds.slice(0, 3).map(function (kind) { return kind.label + ' ' + kind.count; }).join(' · ');
+  var anyManual = selectedList.some(function (item) { return item.manual === true; });
 
-  var dirCount = levelItems.filter(function (item) { return item.is_dir === true; }).length;
-  var fileCount = levelItems.length - dirCount;
-  var hereReclaim = levelItems.reduce(function (sum, item) {
-    return sum + (item.safety !== '' && item.manual !== true ? item.size : 0);
-  }, 0);
-  var activeFilter = sugScope === 'here' ? kindFilter : filter;
-
-  // Which cell on the current level owns this suggestion? Hovering a row
-  // lights up that block, so the list and the map read as one surface.
   function ownerCellPath(itemPath) {
     var base = current === null ? homePath : current;
     if (!base || itemPath.indexOf(base + '/') !== 0) return '';
-    var rest = itemPath.slice(base.length + 1).split('/')[0];
-    return base + '/' + rest;
+    return base + '/' + itemPath.slice(base.length + 1).split('/')[0];
   }
-
   function reclaimUnder(target) {
     var count = 0;
     var bytes = 0;
     suggestionList.forEach(function (item) {
       if (item.action !== 'trash' || item.deletable === false || item.size === null) return;
-      if (item.path.indexOf(target + '/') !== 0) return;
+      if (item.path !== target && item.path.indexOf(target + '/') !== 0) return;
       count += 1;
       bytes += item.size;
     });
     return { count: count, bytes: bytes };
   }
 
-  var hoverOwner = hoverKey === '' ? '' : ownerCellPath(hoverKey);
-
   var crumbs = [h('button', {
-    key: 'home', className: 'dsh-disk-crumb' + (stack.length === 0 ? ' dsh-disk-crumb-current' : ''),
+    key: 'home',
+    className: 'dsh-disk-crumb' + (stack.length === 0 ? ' current' : ''),
     onClick: function () { goTo(-1); }, type: 'button',
   }, '家目录')];
   stack.forEach(function (item, index) {
     crumbs.push(h('span', { key: 'sep' + index, className: 'dsh-disk-sep' }, '/'));
     crumbs.push(h('button', {
       key: 'crumb' + index,
-      className: 'dsh-disk-crumb' + (index === stack.length - 1 ? ' dsh-disk-crumb-current' : ''),
-      onClick: function () { goTo(index); },
-      type: 'button',
+      className: 'dsh-disk-crumb' + (index === stack.length - 1 ? ' current' : ''),
+      onClick: function () { goTo(index); }, type: 'button',
     }, item.name));
   });
 
   var treemap = null;
-  if (report !== null) {
+  if (report !== null && report.scan_status !== 'restricted') {
     var rects = layoutTreemap(sized.map(function (entry) { return { key: entry.path, value: entry.size }; }),
-      { x: 0, y: 0, w: 1000, h: 470 });
+      { x: 0, y: 0, w: 1000, h: 440 });
     var byPath = {};
     entries.forEach(function (entry) { byPath[entry.path] = entry; });
     treemap = h('svg', {
       className: 'dsh-disk-map',
-      viewBox: '0 0 1000 470',
+      viewBox: '0 0 1000 440',
       preserveAspectRatio: 'none',
       role: 'img',
       'aria-label': '磁盘占用树图',
     }, rects.map(function (rect, index) {
       var entry = byPath[rect.key] || { name: rect.key, is_dir: true, size: rect.value, path: rect.key };
       var share = total > 0 ? (entry.size / total) * 100 : 0;
+      var rule = ruleByPath[entry.path];
+      var color = rule && rule.category && rule.category !== '项目' ? categoryColor(rule.category) : directoryColor(index);
+      var underReclaim = reclaimUnder(entry.path);
+      var ownsReclaim = underReclaim.count > 0;
       return h('g', {
         key: rect.key,
-        className: 'dsh-disk-cell' + ((entry.path === hoverOwner || entry.path === highlight) ? ' dsh-disk-cell-hot' : ''),
+        className: 'dsh-disk-cell' + (entry.path === highlight || entry.path === located || entry.path === ownerCellPath(highlight) || entry.path === ownerCellPath(located) ? ' hot' : ''),
         onClick: function () { onCellClick(entry); },
         onDoubleClick: function () { onCellDouble(entry); },
-        onMouseMove: function (event) { setTip({ x: event.clientX, y: event.clientY, entry: entry, share: share }); },
+        onMouseEnter: function () { setHighlight(entry.path); },
+        onMouseMove: function (event) { setTip({ x: event.clientX, y: event.clientY, entry: entry, share: share, rule: rule, reclaim: underReclaim }); },
         onMouseLeave: function () { setTip(null); },
       },
         h('rect', {
           x: rect.x, y: rect.y, width: rect.w, height: rect.h,
           rx: Math.min(7, rect.w / 6, rect.h / 6),
-          fill: CELL_COLORS[index % CELL_COLORS.length],
+          fill: color,
         }),
-        rect.w > 70 && rect.h > 36
-          ? h('text', { x: rect.x + 9, y: rect.y + 19, className: 'dsh-disk-cell-name' }, shortName(entry.name, Math.floor(rect.w / 8)))
+        rect.w > 70 && rect.h > 34
+          ? h('text', { x: rect.x + 9, y: rect.y + 19, className: 'dsh-disk-cell-name' }, shortName(entry.name, Math.floor(rect.w / 9)))
           : null,
-        rect.w > 70 && rect.h > 54
+        rect.w > 70 && rect.h > 52
           ? h('text', { x: rect.x + 9, y: rect.y + 36, className: 'dsh-disk-cell-size' }, formatBytes(entry.size))
           : null,
-        !entry.restricted && entry.size > 0 && rect.w > 120 && rect.h > 70
-          ? h('g', {
-              className: 'dsh-disk-cell-del',
-              onClick: function (event) { event.stopPropagation(); manualPlan(entry); },
-            },
-              h('circle', { cx: rect.x + rect.w - 18, cy: rect.y + 18, r: 11 }),
-              h('text', { x: rect.x + rect.w - 18, y: rect.y + 23, 'text-anchor': 'middle', className: 'dsh-disk-del-x' }, '×'),
-            )
+        ownsReclaim && rect.w > 56 && rect.h > 30
+          ? h('circle', { cx: rect.x + rect.w - 12, cy: rect.y + 12, r: 3.5, className: 'dsh-disk-cell-dot' })
+          : null,
+        ownsReclaim && rect.w > 118 && rect.h > 58
+          ? h('text', { x: rect.x + 9, y: rect.y + rect.h - 10, className: 'dsh-disk-cell-count' }, underReclaim.count + ' 项可清理')
           : null,
       );
     }));
@@ -590,261 +768,814 @@ function DiskPanel() {
       (report.generated_at ? ' · ' + new Date(report.generated_at).toLocaleTimeString() : '') +
       (total > 0 ? ' · 本层 ' + formatBytes(total) : ''));
 
-  var toolbar = h('div', { className: 'dsh-disk-toolbar' },
-    h('div', { className: 'dsh-disk-crumbs' },
-      h('button', { className: 'dsh-disk-back', type: 'button', onClick: back, disabled: stack.length === 0, title: '返回上一层' }, '←'),
-      crumbs,
+  var hero = h('div', { className: 'dsh-disk-hero' },
+    h('div', { className: 'dsh-disk-hero-copy' },
+      h('div', { className: 'dsh-disk-kicker' }, '可安全释放 · ' + scopeLabel),
+      h('div', { className: 'dsh-disk-hero-num' }, suggestions === null ? '—' : formatBytes(scopeStats.safeSum)),
+      h('div', { className: 'dsh-disk-hero-sub' },
+        suggestions === null ? '正在匹配清理规则…'
+          : scopeStats.safeCount > 0
+            ? scopeStats.safeCount + ' 项安全缓存、日志与包管理器；' +
+              (scopeStats.cautionCount > 0 ? '另有 ' + scopeStats.cautionCount + ' 项谨慎；' : '') +
+              '移入废纸篓，可放回。'
+            : (scopeStats.cautionCount > 0
+                ? '当前范围只有 ' + scopeStats.cautionCount + ' 项谨慎项；可在右侧逐项勾选。'
+                : '当前范围没有命中清理规则的可回收项；可以先看看大文件或手动选择。')),
+      h('div', { className: 'dsh-disk-hero-note' },
+        (sugScope === 'all' ? '全部建议' : current === null ? '家目录范围' : '当前：' + truncatePath(current, 44)) +
+        ' · 不会动 Projects、Documents 与个人文件。'),
     ),
-    h('div', { className: 'dsh-disk-status' }, status),
+    h('div', { className: 'dsh-disk-hero-actions' },
+      h('button', {
+        type: 'button', className: 'dsh-disk-soft',
+        disabled: scopeStats.safeCount === 0,
+        onClick: selectSafe,
+      }, '全选安全项'),
+      h('button', {
+        type: 'button', className: 'dsh-disk-primary',
+        onClick: function () { if (railRef.current) railRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' }); },
+      }, '查看清理清单'),
+    ),
   );
 
-  var mapBlock = [
-    report === null
-      ? h('div', { className: 'dsh-disk-map-skeleton' })
-      : (report.scan_status === 'restricted'
+  var mapLegend = [
+    h('span', { className: 'dsh-disk-legend-item', key: 'directory' },
+      h('i', { className: 'dsh-disk-swatch multi' }), '目录 / 项目'),
+  ].concat(['应用缓存', '日志', '开发工具'].map(function (category) {
+    return h('span', { className: 'dsh-disk-legend-item', key: category },
+      h('i', { className: 'dsh-disk-swatch', style: { background: categoryColor(category) } }), category);
+  }));
+
+  var mapCard = h('div', { className: 'dsh-disk-card dsh-disk-map-card' },
+    h('div', { className: 'dsh-disk-card-head' },
+      h('div', null,
+        h('div', { className: 'dsh-disk-card-title' }, '空间地图' + (current === null ? ' · 家目录' : '')),
+        h('div', { className: 'dsh-disk-card-sub' }, '面积 = 占用 · 颜色 = 类别 / 目录 · 绿点 = 可清理'),
+      ),
+      h('div', { className: 'dsh-disk-status' }, status),
+    ),
+    h('div', { className: 'dsh-disk-map-wrap' + (pending ? ' pending' : '') },
+      report === null
+        ? h('div', { className: 'dsh-disk-map-skeleton' })
+        : report.scan_status === 'restricted'
           ? h('div', { className: 'dsh-disk-restricted' },
               h('div', { className: 'dsh-disk-restricted-title' }, '受 macOS 隐私保护'),
               h('div', { className: 'dsh-disk-restricted-sub' }, '这是其他 App 的数据目录，系统不授予读取权限；体积已计入上一层，但无法展开明细。'),
             )
-          : h('div', { className: 'dsh-disk-map-wrap' + (pending ? ' dsh-disk-map-pending' : '') },
-              treemap,
-              pending ? h('div', { className: 'dsh-disk-map-veil' }, '扫描中…') : null,
-            )),
-    report !== null && report.scan_status !== 'restricted' && sized.length === 0
-      ? h('div', { className: 'dsh-disk-empty dsh-disk-empty-map' }, '这一层没有可测量的大小（权限或空目录）')
-      : null,
-  ];
+          : treemap,
+      report !== null && report.scan_status !== 'restricted' && sized.length === 0
+        ? h('div', { className: 'dsh-disk-empty dsh-disk-map-empty' }, '这一层没有可测量的大小（权限或空目录）')
+        : null,
+    ),
+    h('div', { className: 'dsh-disk-legend' }, mapLegend,
+      h('span', { className: 'dsh-disk-legend-item' }, h('i', { className: 'dsh-disk-swatch dot' }), '可清理')),
+  );
 
-  var filters = sugScope === 'here'
-    ? [
-        { id: 'all', label: '全部' },
-        { id: 'dir', label: '文件夹' },
-        { id: 'file', label: '文件' },
-      ]
-    : [
-        { id: 'all', label: '全部' },
-        { id: 'safe', label: '安全' },
-        { id: 'probably', label: '谨慎' },
-      ];
+  var bigItems = big && Array.isArray(big.files)
+    ? big.files.slice(0, 10).map(function (file) {
+        return {
+          kind: 'entry', path: file.path, name: baseName(file.path), size: file.size,
+          is_dir: false, manual: true, restricted: false,
+        };
+      })
+    : [];
+  var tableSelectable = tableTab === 'contents' ? levelItems : bigItems;
+  var allTableSelected = tableSelectable.length > 0 && tableSelectable.every(function (item) { return selected[item.path] !== undefined; });
+  var someTableSelected = tableSelectable.some(function (item) { return selected[item.path] !== undefined; });
 
-  var suggestionRows = visible.map(function (item) {
-    var isEntry = item.kind === 'entry';
-    var checked = selected[item.path] !== undefined;
-    var tag = item.safety === '' ? '' : (safetyLabel[item.safety] || item.safety);
-    var label = isEntry ? item.name : suggestionTitle(item);
-    var pathLabel = isEntry ? (item.is_dir === true ? '文件夹' : '文件') : truncatePath(item.path, 44);
-    return h('div', {
-      className: 'dsh-disk-suggestion' + (checked ? ' dsh-disk-suggestion-on' : ''),
-      key: (isEntry ? 'e:' : 's:') + item.path,
-      onClick: function () { toggle(item); },
-      onMouseEnter: function () { setHoverKey(item.path); },
-      onMouseLeave: function () { setHoverKey(''); },
-      title: item.path + (item.note ? ' · ' + item.note : ''),
-    },
-      h('span', { className: 'dsh-disk-check' + (checked ? ' dsh-disk-check-on' : ''), 'aria-hidden': 'true' }, checked ? '✓' : ''),
-      h('span', { className: 'dsh-disk-dot', style: { background: SAFETY_COLOR[item.safety] || (isEntry ? 'transparent' : 'gray') } }),
-      h('span', { className: 'dsh-disk-sug-cat' },
-        (isEntry ? (item.is_dir === true ? '▸ ' : '· ') : '') + label),
-      tag !== '' ? h('span', { className: 'dsh-disk-tag dsh-disk-tag-' + item.safety }, tag) : null,
-      h('span', { className: 'dsh-disk-sug-size' }, item.size === null ? '—' : formatBytes(item.size)),
-      h('span', { className: 'dsh-disk-sug-path' }, pathLabel),
-      h('button', {
-        className: 'dsh-disk-locate',
-        type: 'button',
-        title: '在树图中定位',
-        onClick: function (event) { event.stopPropagation(); locate(item.path); },
-      }, '↗'),
-    );
-  });
+  var tableRows = [];
+  if (tableTab === 'contents') {
+    levelItems.forEach(function (item) {
+      var tag = item.safety === '' ? '' : (SAFETY_LABEL[item.safety] || item.safety);
+      var under = item.is_dir ? reclaimUnder(item.path) : { count: 0, bytes: 0 };
+      var checked = selected[item.path] !== undefined;
+      var mark = under.count > 0
+        ? h('button', {
+            type: 'button', className: 'dsh-disk-cleanmark',
+            title: '进入此目录，右侧清单显示 ' + under.count + ' 项',
+            onClick: function (event) { event.stopPropagation(); openForCleanup(item); },
+          }, under.count + ' 项')
+        : (tag ? h('span', { className: 'dsh-disk-tag ' + item.safety }, tag) : h('span', {}));
+      tableRows.push(h('div', {
+        className: 'dsh-disk-tr' + (checked ? ' on' : '') + (highlight === item.path || located === item.path ? ' hot' : ''), key: 'c:' + item.path,
+        'data-dsh-path': item.path,
+        onMouseEnter: function () { setHighlight(item.path); },
+        onMouseLeave: function () { setHighlight(''); },
+      },
+        h('button', {
+          type: 'button', className: 'dsh-disk-check' + (checked ? ' on' : ''),
+          'aria-label': (checked ? '取消选择 ' : '选择 ') + item.name,
+          title: checked ? '取消选择' : '加入清理篮',
+          onClick: function (event) { event.stopPropagation(); toggle(item); },
+        }, checked ? '✓' : ''),
+        h('button', {
+          type: 'button',
+          className: 'dsh-disk-name' + (item.is_dir ? ' dir' : ''),
+          onClick: function () { if (item.is_dir) enter({ name: item.name, path: item.path, is_dir: true }); },
+          title: item.path,
+        }, (item.is_dir ? '▸ ' : '· ') + item.name),
+        h('span', { className: 'dsh-disk-type' }, item.is_dir ? '文件夹' : '文件'),
+        h('span', { className: 'dsh-disk-size' }, formatBytes(item.size)),
+        mark,
+        h('div', { className: 'dsh-disk-row-actions' },
+          h('button', { type: 'button', className: 'dsh-disk-link', onClick: function () { locate(item.path); } }, '定位'),
+          h('button', { type: 'button', className: 'dsh-disk-iconbtn', title: '手动删除（会生成计划）', onClick: function () { manualPlan(item); } }, '…'),
+        ),
+      ));
+    });
+  } else {
+    bigItems.forEach(function (item) {
+      var checked = selected[item.path] !== undefined;
+      tableRows.push(h('div', { className: 'dsh-disk-tr' + (checked ? ' on' : '') + (highlight === item.path || located === item.path ? ' hot' : ''), key: 'b:' + item.path, 'data-dsh-path': item.path },
+        h('button', {
+          type: 'button', className: 'dsh-disk-check' + (checked ? ' on' : ''),
+          'aria-label': (checked ? '取消选择 ' : '选择 ') + item.path,
+          title: checked ? '取消选择' : '加入清理篮',
+          onClick: function (event) { event.stopPropagation(); toggle(item); },
+        }, checked ? '✓' : ''),
+        h('button', {
+          type: 'button', className: 'dsh-disk-name', onClick: function () { reveal(item.path); }, title: item.path,
+        }, truncatePath((current !== null && item.path.indexOf(current + '/') === 0) ? item.path.slice(current.length + 1) : item.path, 66)),
+        h('span', { className: 'dsh-disk-type' }, '文件'),
+        h('span', { className: 'dsh-disk-size' }, formatBytes(item.size)),
+        h('span', {}),
+        h('div', { className: 'dsh-disk-row-actions' },
+          h('button', { type: 'button', className: 'dsh-disk-link', onClick: function () { locate(item.path); } }, '定位'),
+          h('button', { type: 'button', className: 'dsh-disk-link', onClick: function () { reveal(item.path); } }, '显示'),
+          h('button', { type: 'button', className: 'dsh-disk-iconbtn', title: '手动删除（会生成计划）', onClick: function () { manualPlan(item); } }, '…'),
+        ),
+      ));
+    });
+  }
 
-  var selectedList = selectedItems();
-  var selectedTotal = selectedList.reduce(function (sum, item) { return sum + (item.size || 0); }, 0);
-  var anyManual = selectedList.some(function (item) { return item.manual === true; });
-  var visiblePaths = {};
-  visible.forEach(function (item) { visiblePaths[item.path] = true; });
-  var hiddenSelection = selectedList.filter(function (item) { return visiblePaths[item.path] !== true; }).length;
+  var tableCard = h('div', { className: 'dsh-disk-card dsh-disk-table-card' },
+    h('div', { className: 'dsh-disk-card-head' },
+      h('div', { className: 'dsh-disk-tabbar' },
+        h('button', {
+          type: 'button', className: 'dsh-disk-subtab' + (tableTab === 'contents' ? ' on' : ''),
+          onClick: function () { setTableTab('contents'); },
+        }, '目录内容 ' + levelItems.length),
+        h('button', {
+          type: 'button', className: 'dsh-disk-subtab' + (tableTab === 'big' ? ' on' : ''),
+          onClick: function () { setTableTab('big'); },
+        }, '大文件 Top 10'),
+      ),
+      tableTab === 'contents'
+        ? h('div', { className: 'dsh-disk-toolbar' },
+            h('button', { type: 'button', className: 'dsh-disk-iconbtn', onClick: back, disabled: stack.length === 0, title: '返回上一层' }, '←'),
+            h('div', { className: 'dsh-disk-crumbs' }, crumbs),
+          )
+        : h('div', { className: 'dsh-disk-toolbar' },
+            h('button', {
+              type: 'button', className: 'dsh-disk-subtab' + (bigScope === 'here' && current !== null ? ' on' : ''),
+              onClick: function () { setBigScope('here'); }, disabled: current === null,
+            }, '当前层'),
+            h('button', {
+              type: 'button', className: 'dsh-disk-subtab' + (bigScope === 'home' ? ' on' : ''),
+              onClick: function () { setBigScope('home'); },
+            }, '全盘'),
+          ),
+    ),
+    tableRows.length === 0
+      ? h('div', { className: 'dsh-disk-empty' },
+          tableTab === 'contents'
+            ? (levelItems.length === 0 ? '这一层没有可显示的项目' : '没有匹配项')
+            : (big === null ? 'Spotlight 查询中…' : (bigScope === 'here' ? '当前层没有 >100 MB 的文件' : '没有找到大文件')))
+      : h('div', { className: 'dsh-disk-table' },
+          h('div', { className: 'dsh-disk-tr head' },
+            h('button', {
+              type: 'button', className: 'dsh-disk-check' + (allTableSelected ? ' on' : ''),
+              title: allTableSelected ? '取消全选当前列表' : '全选当前列表',
+              'aria-label': allTableSelected ? '取消全选当前列表' : '全选当前列表',
+              onClick: toggleAllTable,
+            }, allTableSelected ? '✓' : (someTableSelected ? '−' : '')),
+            h('span', {}, '名称'), h('span', {}, '类型'), h('span', { className: 'right' }, '大小'), h('span', {}, '标记'), h('span', { className: 'right' }, '操作'),
+          ),
+          tableRows,
+        ),
+    h('div', { className: 'dsh-disk-table-note' }, '探索区不直接删除；用行尾「…」生成手动计划，统一走计划 → 确认。'),
+  );
 
-  var actionBar = plan === null
-    ? h('div', { className: 'dsh-disk-actionbar' },
+  var railHeader = h('div', { className: 'dsh-disk-rail-head' },
+    h('div', null,
+      h('div', { className: 'dsh-disk-card-title' }, '清理清单'),
+      h('div', { className: 'dsh-disk-card-sub' },
+        scopeLabel + ' · 安全 ' + scopeStats.safeCount + ' · 谨慎 ' + scopeStats.cautionCount + ' · ' + formatBytes(scopeStats.sum)),
+    ),
+    h('button', { type: 'button', className: 'dsh-disk-ghost small', disabled: scopeStats.safeCount === 0, onClick: selectSafe }, '全选安全项'),
+  );
+
+  var railScopes = current === null ? null : h('div', { className: 'dsh-disk-scope' },
+    h('button', {
+      type: 'button', className: 'dsh-disk-scope-btn' + (sugScope === 'here' ? ' on' : ''),
+      onClick: function () { setSugScope('here'); },
+      title: current === null ? '家目录' : current,
+    }, (current === null ? '家目录' : '当前目录') + ' ' + hereStats.count),
+    h('button', {
+      type: 'button', className: 'dsh-disk-scope-btn' + (sugScope === 'all' ? ' on' : ''),
+      onClick: function () { setSugScope('all'); },
+    }, '全部建议 ' + allStats.count),
+  );
+
+  var railChips = h('div', { className: 'dsh-disk-chips' },
+    ['all', 'safe', 'probably'].map(function (value) {
+      var label = value === 'all' ? '全部' : (value === 'safe' ? '安全' : '谨慎');
+      var count = value === 'all' ? scopeStats.count : (value === 'safe' ? scopeStats.safeCount : scopeStats.cautionCount);
+      return h('button', {
+        key: value, type: 'button',
+        className: 'dsh-disk-chip' + (safetyFilter === value ? ' on' : ''),
+        onClick: function () { setSafetyFilter(value); },
+      }, label + ' ' + count);
+    }),
+  );
+
+  var railList = groups.length === 0
+    ? h('div', { className: 'dsh-disk-empty rail' },
+        suggestions === null ? '正在匹配规则…'
+          : (sugScope === 'here' && scopeStats.count === 0
+              ? '当前目录没有可清理项。'
+              : '没有匹配的清理项。'),
+        suggestions !== null && sugScope === 'here' && scopeStats.count === 0
+          ? h('button', { type: 'button', className: 'dsh-disk-link', onClick: function () { setSugScope('all'); } }, '查看全部建议')
+          : null,
+        suggestions !== null && suggestionList.length === 0
+          ? h('button', { type: 'button', className: 'dsh-disk-link', onClick: function () { setTableTab('big'); } }, '看大文件')
+          : null,
+      )
+    : h('div', { className: 'dsh-disk-rail-list' }, groups.map(function (group) {
+        return h('div', { className: 'dsh-disk-group', key: group.name },
+          h('div', { className: 'dsh-disk-group-head' },
+            h('b', {}, group.name),
+            h('span', {}, formatBytes(group.items.reduce(function (sum, item) { return sum + (item.size || 0); }, 0))),
+          ),
+          group.items.map(function (item) {
+            var checked = selected[item.path] !== undefined;
+            var label = item.category === '应用缓存' ? baseName(item.path) : item.category;
+            return h('div', {
+              key: item.path,
+              className: 'dsh-disk-sug' + (checked ? ' on' : ''),
+              onClick: function () { toggle(item); },
+              onMouseEnter: function () { setHighlight(item.path); },
+              onMouseLeave: function () { setHighlight(''); },
+              title: item.path + (item.note ? ' · ' + item.note : ''),
+            },
+              h('span', { className: 'dsh-disk-check' + (checked ? ' on' : ''), 'aria-hidden': 'true' }, checked ? '✓' : ''),
+              h('span', { className: 'dsh-disk-dot', style: { background: categoryColor(item.category) } }),
+              h('div', { className: 'dsh-disk-sug-main' },
+                h('div', { className: 'dsh-disk-sug-name' }, label),
+                h('div', { className: 'dsh-disk-sug-path' }, truncatePath(item.path, 48)),
+              ),
+              h('span', { className: 'dsh-disk-tag ' + item.safety }, SAFETY_LABEL[item.safety] || item.safety),
+              h('span', { className: 'dsh-disk-sug-size' }, formatBytes(item.size)),
+              h('button', {
+                type: 'button', className: 'dsh-disk-iconbtn',
+                title: '在树图中定位', onClick: function (event) { event.stopPropagation(); locate(item.path); },
+              }, '↗'),
+            );
+          }),
+        );
+      }));
+
+  var planCard = plan !== null
+    ? h('div', { className: 'dsh-disk-plan' + (plan.manual ? ' manual' : '') },
+        h('div', { className: 'dsh-disk-plan-title' }, (plan.manual ? '手动删除 ' : '将清理 ') + plan.items.length + ' 项 · ' + formatBytes(plan.total)),
+        plan.manual && plan.items[0] ? h('div', { className: 'dsh-disk-plan-path' }, '首个：' + truncatePath(plan.items[0].path, 52) + (plan.items.length > 1 ? ' 等 ' + plan.items.length + ' 项' : '')) : null,
+        h('div', { className: 'dsh-disk-plan-sub' },
+          plan.manual
+            ? (plan.items.length > 1
+                ? '包含规则外的手动项；确认后会递归移入废纸篓，可在 Finder 中放回。'
+                : '这是规则外的单点删除；移入废纸篓后可在 Finder 中放回。')
+            : '移入废纸篓，可在 Finder 中放回；计划 10 分钟内有效。'),
+        h('div', { className: 'dsh-disk-plan-actions' },
+          h('button', { type: 'button', className: 'dsh-disk-primary', disabled: busy !== '', onClick: confirmPlan },
+            busy === 'clean' ? '删除中…' : '确认移入废纸篓'),
+          h('button', { type: 'button', className: 'dsh-disk-ghost', onClick: function () { setPlan(null); } }, '取消'),
+        ),
+      )
+    : null;
+
+  var resultCard = result !== null
+    ? h('div', { className: 'dsh-disk-result' },
+        '已移入废纸篓 ' + (result.trashed ? result.trashed.length : 0) + ' 项 · ' + formatBytes(result.total || 0) +
+        (result.skipped && result.skipped.length > 0 ? '，跳过 ' + result.skipped.length + ' 项' : ''),
+      )
+    : null;
+
+  var railFoot = plan === null
+    ? h('div', { className: 'dsh-disk-rail-foot' },
         h('div', { className: 'dsh-disk-selection' },
-          selectedList.length === 0
-            ? h('span', { className: 'dsh-disk-dim' }, '勾选文件夹或文件后可删除')
-            : h('span', { className: hiddenSelection > 0 ? 'dsh-disk-selection-warn' : '' },
-                selectedList.length + ' 项 · ' + formatBytes(selectedTotal) +
-                (hiddenSelection > 0 ? '（' + hiddenSelection + ' 项不在当前筛选）' : '')),
-          selectedList.length === 0
-            ? h('button', { className: 'dsh-disk-link', type: 'button', onClick: selectSafe }, '选中全部安全项')
-            : h('button', { className: 'dsh-disk-link', type: 'button', onClick: clearSelection }, '清除选择'),
+          h('b', {}, selectedList.length + ' 项'),
+          h('span', {}, formatBytes(selectedTotal)),
+          selectedKindSummary ? h('span', { className: 'dsh-disk-selection-kinds' }, selectedKindSummary) : null,
+          selectedOutside > 0 ? h('span', { className: 'dsh-disk-selection-note' }, '含 ' + selectedOutside + ' 项在其他目录') : null,
+          h('button', { type: 'button', className: 'dsh-disk-link', onClick: clearSelection }, '清空'),
         ),
         h('button', {
-          className: 'dsh-disk-primary',
-          type: 'button',
+          type: 'button', className: 'dsh-disk-primary',
           disabled: selectedList.length === 0 || busy !== '',
           onClick: startPlan,
-        }, busy === 'plan' ? '生成计划…' : (anyManual ? '删除' : '清理')),
+        }, busy === 'plan' ? '生成计划…' : (anyManual ? '生成删除计划' : '生成计划')),
       )
-    : h('div', { className: 'dsh-disk-confirm' },
-        h('div', { className: 'dsh-disk-confirm-title' },
-          (plan.manual === true ? '手动删除 ' : '将清理 ') + plan.items.length + ' 项 · ' + formatBytes(plan.total)),
-        plan.manual === true && plan.items[0]
-          ? h('div', { className: 'dsh-disk-confirm-path' }, truncatePath(plan.items[0].path, 58))
-          : null,
-        h('div', { className: 'dsh-disk-confirm-sub' },
-          plan.manual === true
-            ? '不在清理规则内；移入废纸篓后可在 Finder 中放回。'
-            : '移入废纸篓，可在 Finder 中放回；计划 10 分钟内有效。'),
-        h('div', { className: 'dsh-disk-confirm-actions' },
-          h('button', { className: 'dsh-disk-primary', type: 'button', disabled: busy !== '', onClick: confirmPlan },
-            busy === 'clean' ? '删除中…' : '确认删除'),
-          h('button', { className: 'dsh-disk-ghost', type: 'button', onClick: function () { setPlan(null); } }, '取消'),
+    : null;
+
+  var auditCard = h('div', { className: 'dsh-disk-audit' },
+    h('div', { className: 'dsh-disk-audit-head' }, '最近清理'),
+    audit.length === 0
+      ? h('div', { className: 'dsh-disk-audit-empty' }, '还没有清理记录')
+      : audit.slice().reverse().map(function (entry, index) {
+          return h('div', { className: 'dsh-disk-audit-row', key: index },
+            h('span', { className: 'dsh-disk-audit-path', title: entry.path }, truncatePath(entry.path, 38)),
+            h('span', {}, (entry.action === 'trash' ? '已移入废纸篓' : entry.action) + ' · ' + shortDate(entry.ts)),
+          );
+        }),
+  );
+
+  var selectedCard = selectedList.length === 0
+    ? null
+    : h('div', { className: 'dsh-disk-selected' },
+        h('div', { className: 'dsh-disk-selected-head' },
+          h('div', null, h('b', {}, '已选 ' + selectedList.length + ' 项'), h('span', {}, formatBytes(selectedTotal))),
+          h('button', { type: 'button', className: 'dsh-disk-link', onClick: clearSelection }, '清空'),
+        ),
+        h('div', { className: 'dsh-disk-selected-kinds' },
+          selectedKinds.map(function (kind) {
+            return h('span', { className: 'dsh-disk-selected-kind', key: kind.label },
+              kind.label + ' ' + kind.count + ' · ' + formatBytes(kind.bytes));
+          }),
+        ),
+        h('div', { className: 'dsh-disk-selected-list' },
+          selectedList.map(function (item) {
+            return h('div', { className: 'dsh-disk-selected-row', key: item.path },
+              h('div', { className: 'dsh-disk-selected-main' },
+                h('div', { className: 'dsh-disk-selected-name' }, item.name || baseName(item.path)),
+                h('div', { className: 'dsh-disk-selected-sub' },
+                  h('span', { className: 'dsh-disk-selected-type' }, selectionTypeLabel(item)),
+                  h('span', { className: 'dsh-disk-selected-path' }, truncatePath(item.path, 40)),
+                ),
+              ),
+              h('span', { className: 'dsh-disk-selected-size' }, formatBytes(item.size)),
+              h('span', { className: 'dsh-disk-tag ' + (item.manual ? 'manual' : (item.safety || '')) },
+                item.manual ? '手动' : (SAFETY_LABEL[item.safety] || '规则')),
+              h('button', {
+                type: 'button', className: 'dsh-disk-iconbtn', title: '移出清理篮',
+                onClick: function () { removeSelected(item.path); },
+              }, '×'),
+            );
+          }),
         ),
       );
 
-  var right = h('div', { className: 'dsh-disk-right' + (scopeItems.length === 0 ? ' dsh-disk-right-empty' : '') },
-    h('div', { className: 'dsh-disk-panel-head' },
-      h('div', null,
-        h('div', { className: 'dsh-disk-panel-title' }, sugScope === 'here' ? '当前目录' : '可清理建议'),
-        h('div', { className: 'dsh-disk-panel-sub' },
-          sugScope === 'here'
-            ? dirCount + ' 个文件夹 · ' + fileCount + ' 个文件 · ' +
-              (hereReclaim > 0 ? '可清理 ' + formatBytes(hereReclaim) : '没有可清理项')
-            : formatBytes(reclaim) + ' 可回收 · 安全 ' + formatBytes(safeSum) + ' · 谨慎 ' + formatBytes(cautionSum)),
-      ),
-    ),
-    h('div', { className: 'dsh-disk-scope' },
-      h('button', {
-        type: 'button',
-        className: 'dsh-disk-scope-btn' + (sugScope === 'here' ? ' dsh-disk-scope-on' : ''),
-        onClick: function () { setSugScope('here'); },
-      }, '当前层 ' + levelItems.length),
-      h('button', {
-        type: 'button',
-        className: 'dsh-disk-scope-btn' + (sugScope === 'all' ? ' dsh-disk-scope-on' : ''),
-        onClick: function () { setSugScope('all'); },
-      }, '全部建议 ' + suggestionList.length),
-    ),
-    scopeItems.length > 0 ? h('div', { className: 'dsh-disk-filters' }, filters.map(function (item) {
-      var count = sugScope === 'here'
-        ? levelItems.filter(function (s) {
-            if (item.id === 'all') return true;
-            if (item.id === 'dir') return s.is_dir === true;
-            return s.is_dir !== true;
-          }).length
-        : suggestionList.filter(function (s) { return item.id === 'all' || s.safety === item.id; }).length;
-      return h('button', {
-        key: item.id,
-        type: 'button',
-        className: 'dsh-disk-chip' + (activeFilter === item.id ? ' dsh-disk-chip-on' : ''),
-        onClick: function () {
-          if (sugScope === 'here') setKindFilter(item.id);
-          else setFilter(item.id);
-        },
-      }, item.label + ' ' + count);
-    })) : null,
-    scopeItems.length > 5
-      ? h('input', {
-          ref: searchRef,
-          className: 'dsh-disk-search',
-          type: 'search',
-          placeholder: '搜索名称或路径',
-          value: query,
-          onChange: function (event) { setQuery(event.target.value); },
-        })
-      : null,
-    actionBar,
-    notice !== '' ? h('div', { className: 'dsh-disk-notice' }, notice) : null,
-    suggestionRows.length === 0
-      ? h('div', { className: 'dsh-disk-empty' },
-          sugScope === 'here'
-            ? (levelItems.length === 0 ? '这一层没有可显示的项目' : '没有匹配项')
-            : (suggestions === null ? '正在匹配规则…'
-              : (suggestionList.length === 0 ? '没有命中清理规则的可回收项' : '没有匹配项')),
-          sugScope === 'here' && levelItems.length === 0
-            ? h('button', { className: 'dsh-disk-link', type: 'button', onClick: function () { setSugScope('all'); } }, '看全部建议')
-            : null,
-        )
-      : h('div', { className: 'dsh-disk-suggestions' }, suggestionRows),
-  );
-
-  var bigRows = big && Array.isArray(big.files)
-    ? big.files.slice(0, 10).map(function (file) {
-        return h('div', { className: 'dsh-disk-big-row', key: file.path, title: file.path + '（双击在 Finder 中显示）', onDoubleClick: function () { reveal(file.path); } },
-          h('span', { className: 'dsh-disk-big-size' }, formatBytes(file.size)),
-          h('span', { className: 'dsh-disk-big-path' }, truncatePath(
-            (current !== null && file.path.indexOf(current + '/') === 0) ? file.path.slice(current.length + 1) : file.path, 88)),
-          h('button', { className: 'dsh-disk-link', type: 'button', title: '在树图中定位其父目录', onClick: function () { locate(file.path); } }, '定位'),
-          h('button', { className: 'dsh-disk-link', type: 'button', onClick: function () { reveal(file.path); } }, '显示'),
-          h('button', {
-            className: 'dsh-disk-link dsh-disk-danger',
-            type: 'button',
-            title: '移入废纸篓',
-            onClick: function () { manualPlan({ path: file.path, size: file.size }); },
-          }, '删除'),
-        );
-      })
-    : [];
-
-  var bottom = h('div', { className: 'dsh-disk-bottom' },
-    h('div', { className: 'dsh-disk-bottom-head' },
-      h('div', null,
-        h('div', { className: 'dsh-disk-panel-title' }, '大文件 Top 10'),
-        h('span', { className: 'dsh-disk-panel-sub' },
-          '>100 MB' + (bigScope === 'here' && current !== null ? ' · 当前层' : '')),
-      ),
-      current !== null
-        ? h('div', { className: 'dsh-disk-scope' },
-            h('button', { type: 'button', className: 'dsh-disk-scope-btn' + (bigScope === 'here' ? ' dsh-disk-scope-on' : ''), onClick: function () { setBigScope('here'); } }, '当前层'),
-            h('button', { type: 'button', className: 'dsh-disk-scope-btn' + (bigScope === 'home' ? ' dsh-disk-scope-on' : ''), onClick: function () { setBigScope('home'); } }, '全盘'),
-          )
+  var rail = h('div', { className: 'dsh-disk-rail', ref: railRef },
+    h('div', { className: 'dsh-disk-card dsh-disk-rail-card' },
+      railHeader,
+      selectedCard,
+      railScopes,
+      railChips,
+      suggestionList.length > 4
+        ? h('input', {
+            ref: searchRef, className: 'dsh-disk-search', type: 'search', placeholder: '搜索名称或路径',
+            value: query, onChange: function (event) { setQuery(event.target.value); },
+          })
         : null,
+      notice !== '' ? h('div', { className: 'dsh-disk-notice' }, notice) : null,
+      resultCard,
+      railList,
+      planCard,
+      railFoot,
     ),
-    bigRows.length === 0
-      ? h('div', { className: 'dsh-disk-empty' },
-          big === null ? 'Spotlight 查询中…'
-            : (bigScope === 'here' && current !== null ? '当前层没有 >100 MB 的文件' : '没有找到大文件'),
-          bigScope === 'here' && current !== null
-            ? h('button', { className: 'dsh-disk-link', type: 'button', onClick: function () { setBigScope('home'); } }, '看全盘')
-            : null,
-        )
-      : h('div', { className: 'dsh-disk-big-list' }, bigRows),
+    auditCard,
   );
 
-  var tipRule = tip !== null ? ruleByPath[tip.entry.path] : null;
-
-  var left = h('div', { className: 'dsh-disk-left' }, mapBlock, bottom);
-
-  return h('div', { className: 'dsh-disk-root' },
-    header,
-    bar,
-    error !== '' ? h('div', { className: 'dsh-disk-error' }, '读取失败：' + error) : null,
-    toolbar,
-    h('div', { className: 'dsh-disk-main' }, left, right),
-    tip !== null ? h('div', {
-      className: 'dsh-disk-tip',
-      style: {
-        left: Math.min(tip.x + 16, (typeof window !== 'undefined' ? window.innerWidth : 1200) - 320),
-        top: Math.min(tip.y + 18, (typeof window !== 'undefined' ? window.innerHeight : 900) - 132),
+  var tipNode = tip !== null
+    ? h('div', {
+        className: 'dsh-disk-tip',
+        style: {
+          left: Math.min(tip.x + 16, (typeof window !== 'undefined' ? window.innerWidth : 1200) - 330),
+          top: Math.min(tip.y + 18, (typeof window !== 'undefined' ? window.innerHeight : 900) - 150),
+        },
       },
-    },
-      h('div', { className: 'dsh-disk-tip-name' }, tip.entry.name),
-      h('div', { className: 'dsh-disk-tip-meta' }, formatBytes(tip.entry.size) + ' · 占当前层 ' + pct(tip.entry.size, total)),
-      tipRule
-        ? h('div', { className: 'dsh-disk-tip-rule' },
-            '可清理 · ' + (safetyLabel[tipRule.safety] || tipRule.safety) + ' · ' + formatBytes(tipRule.size))
-        : (reclaimUnder(tip.entry.path).count > 0
-            ? h('div', { className: 'dsh-disk-tip-rule' },
-                '含可清理 ' + reclaimUnder(tip.entry.path).count + ' 项 · ' + formatBytes(reclaimUnder(tip.entry.path).bytes))
-            : null),
-      h('div', { className: 'dsh-disk-tip-path' }, tip.entry.path),
-      h('div', { className: 'dsh-disk-tip-hint' },
-        tip.entry.restricted === true
-          ? '受 macOS 隐私保护，不可展开'
-          : (tip.entry.is_dir ? '单击下钻 · 双击在 Finder 中显示' : '双击在 Finder 中显示') +
-            (tip.entry.size > 0 && tip.entry.restricted !== true ? ' · 右上角 × 删除' : '')),
-    ) : null,
-    h('div', { className: 'dsh-disk-foot' },
-      '体积按实际占用块计；父子目录不重复累加；缓存优先、后台刷新。',
+        h('div', { className: 'dsh-disk-tip-name' }, tip.entry.name),
+        h('div', { className: 'dsh-disk-tip-meta' }, formatBytes(tip.entry.size) + ' · 占当前层 ' + pct(tip.entry.size, total)),
+        tip.rule ? h('div', { className: 'dsh-disk-tip-rule' }, '可清理 · ' + (SAFETY_LABEL[tip.rule.safety] || tip.rule.safety) + ' · ' + formatBytes(tip.rule.size)) : null,
+        tip.reclaim && tip.reclaim.count > 0 ? h('div', { className: 'dsh-disk-tip-rule' }, '此目录下可清理 ' + tip.reclaim.count + ' 项 · ' + formatBytes(tip.reclaim.bytes)) : null,
+        h('div', { className: 'dsh-disk-tip-path' }, tip.entry.path),
+        h('div', { className: 'dsh-disk-tip-hint' }, tip.entry.restricted ? '受 macOS 隐私保护，不可展开' : (tip.entry.is_dir ? '单击下钻 · 双击在 Finder 中显示' : '双击在 Finder 中显示')),
+      )
+    : null;
+
+  return h('div', { className: 'dsh-disk-space' },
+    hero,
+    h('div', { className: 'dsh-disk-layout' },
+      h('div', { className: 'dsh-disk-left' }, mapCard, tableCard),
+      rail,
     ),
+    error !== '' ? h('div', { className: 'dsh-disk-error' }, '读取失败：' + error) : null,
+    h('div', { className: 'dsh-disk-foot' }, '体积按实际占用块计；父子目录不重复累加；缓存优先、后台刷新。'),
+    tipNode,
+  );
+}
+
+// ── DSH 数据 ───────────────────────────────────────────────────────────────
+
+function DshView(props) {
+  var dataState = React.useState(null);
+  var data = dataState[0];
+  var setData = dataState[1];
+  var loadingState = React.useState(true);
+  var loading = loadingState[0];
+  var setLoading = loadingState[1];
+  var errorState = React.useState('');
+  var error = errorState[0];
+  var setError = errorState[1];
+  var noticeState = React.useState('');
+  var notice = noticeState[0];
+  var setNotice = noticeState[1];
+  var busyState = React.useState('');
+  var busy = busyState[0];
+  var setBusy = busyState[1];
+  var subState = React.useState('workspace');
+  var sub = subState[0];
+  var setSub = subState[1];
+  var wsIdState = React.useState('');
+  var wsId = wsIdState[0];
+  var setWsId = wsIdState[1];
+  var artPathState = React.useState('');
+  var artPath = artPathState[0];
+  var setArtPath = artPathState[1];
+  var queryState = React.useState('');
+  var query = queryState[0];
+  var setQuery = queryState[1];
+  var typeState = React.useState('all');
+  var typeFilter = typeState[0];
+  var setTypeFilter = typeState[1];
+  var sensitiveState = React.useState(false);
+  var onlySensitive = sensitiveState[0];
+  var setOnlySensitive = sensitiveState[1];
+  var missingState = React.useState(false);
+  var onlyMissing = missingState[0];
+  var setOnlyMissing = missingState[1];
+  var dupState = React.useState(false);
+  var onlyDup = dupState[0];
+  var setOnlyDup = dupState[1];
+
+  function loadDsh(refresh) {
+    setLoading(true);
+    setError('');
+    jget('/disk-ops/dsh' + (refresh ? '?refresh=1&t=' : '?t=') + Date.now())
+      .then(function (result) {
+        if (!result || result.ok === false) {
+          setData(result);
+          setError((result && result.message) || 'DSH 数据服务不可用');
+          setLoading(false);
+          return;
+        }
+        setData(result);
+        setLoading(false);
+        if (!refresh && result.stale === true) loadDsh(true);
+      })
+      .catch(function (problem) {
+        setError(String(problem.message || problem));
+        setLoading(false);
+      });
+  }
+
+  React.useEffect(function () { loadDsh(false); }, []);
+
+  var workspaces = data && Array.isArray(data.workspaces) ? data.workspaces : [];
+  var artifacts = data && Array.isArray(data.artifacts) ? data.artifacts : [];
+  var summary = data && data.summary ? data.summary : {};
+  var sessions = data && Array.isArray(data.sessions) ? data.sessions : [];
+
+  React.useEffect(function () {
+    if (workspaces.length > 0 && !workspaces.some(function (item) { return item.id === wsId; })) setWsId(workspaces[0].id);
+  }, [data]);
+
+  var workspace = workspaces.filter(function (item) { return item.id === wsId; })[0] || workspaces[0] || null;
+  var filteredArtifacts = artifacts.filter(function (artifact) {
+    if (typeFilter !== 'all' && artifact.type !== typeFilter) return false;
+    if (onlySensitive && artifact.sensitive !== true) return false;
+    if (onlyMissing && artifact.exists === true) return false;
+    if (onlyDup && artifact.session_count < 2) return false;
+    if (query.trim() === '') return true;
+    var haystack = (artifact.name + ' ' + artifact.path + ' ' + (artifact.workspace_title || '')).toLowerCase();
+    return haystack.indexOf(query.trim().toLowerCase()) !== -1;
+  });
+  React.useEffect(function () {
+    if (filteredArtifacts.length > 0 && !filteredArtifacts.some(function (item) { return item.path === artPath; })) {
+      setArtPath(filteredArtifacts[0].path);
+    }
+  }, [data, query, typeFilter, onlySensitive, onlyMissing, onlyDup]);
+  var artifact = filteredArtifacts.filter(function (item) { return item.path === artPath; })[0] || filteredArtifacts[0] || null;
+
+  function act(action, id) {
+    var key = action + ':' + id;
+    setBusy(key);
+    setNotice('');
+    jpost('/disk-ops/dsh/session', { action: action, session_id: id })
+      .then(function (result) {
+        if (result && result.ok) { setNotice(''); loadDsh(true); }
+        else setNotice((result && result.message) || '会话操作失败');
+      })
+      .catch(function (problem) { setNotice(problem.message || String(problem)); })
+      .finally(function () { setBusy(''); });
+  }
+
+  function openSession(id) {
+    var service = props && props.uiWorkspace ? props.uiWorkspace : null;
+    if (service && typeof service.openSession === 'function') service.openSession(id);
+    else setNotice('无法打开原会话：DSH 会话导航服务不可用。');
+  }
+
+  function reveal(path) {
+    jpost('/disk-ops/reveal', { path: path })
+      .catch(function (problem) { setNotice('定位失败：' + problem.message); });
+  }
+
+  function flag(path, value) {
+    setBusy('flag:' + path);
+    jpost('/disk-ops/dsh/flag', { path: path, flag: value })
+      .then(function (result) {
+        if (result && result.ok) loadDsh(true);
+        else setNotice((result && result.message) || '标记失败');
+      })
+      .catch(function (problem) { setNotice(problem.message || String(problem)); })
+      .finally(function () { setBusy(''); });
+  }
+
+  var summaryCards = [
+    { label: '历史会话', num: summary.sessions ? String(summary.sessions.count) : '—', sub: formatBytes(summary.sessions ? summary.sessions.bytes : null) + ' · ' + workspaces.length + ' 个工作区' },
+    { label: '唯一产物', num: summary.artifacts ? String(summary.artifacts.count) : '—', sub: (summary.artifacts ? summary.artifacts.deliveries : 0) + ' 次显式交付' },
+    { label: '附件', num: formatBytes(summary.attachments ? summary.attachments.bytes : null), sub: '无 list/delete API' },
+    { label: '缓存（可清理）', num: formatBytes(summary.cache ? summary.cache.bytes : null), sub: '退出 DSH 后清理', warning: true },
+  ];
+
+  var strip = h('div', { className: 'dsh-disk-summary-strip' }, summaryCards.map(function (card) {
+    return h('div', { className: 'dsh-disk-sum-card' + (card.warning ? ' warn' : ''), key: card.label },
+      h('div', { className: 'dsh-disk-sum-label' }, card.label),
+      h('div', { className: 'dsh-disk-sum-num' }, card.num),
+      h('div', { className: 'dsh-disk-sum-sub' }, card.sub),
+    );
+  }));
+
+  var totalLine = h('div', { className: 'dsh-disk-total-line' },
+    'DSH 总占用 ', h('b', {}, formatBytes(summary.total_bytes)), ' · 会话 ', formatBytes(summary.sessions ? summary.sessions.bytes : null),
+    ' · 附件 ', formatBytes(summary.attachments ? summary.attachments.bytes : null),
+    ' · 缓存 ', formatBytes(summary.cache ? summary.cache.bytes : null),
+    ' · 插件依赖 ', formatBytes(summary.plugins ? summary.plugins.bytes : null), '（在用，不清理）',
+  );
+
+  var infoBar = h('div', { className: 'dsh-disk-info-bar' },
+    h('b', {}, '会话没有删除 API。'), '归档只从列表收起，', h('b', {}, '不释放磁盘'), '；' + formatBytes(summary.sessions ? summary.sessions.bytes : null) + ' 日志仍在。',
+    h('span', { className: 'dsh-disk-tag muted' }, '只组织 · 不删除'),
+  );
+
+  var workspaceRows = workspaces.map(function (item) {
+    var selected = workspace && item.id === workspace.id;
+    return h('button', {
+      key: item.id, type: 'button',
+      className: 'dsh-disk-ws-row' + (selected ? ' on' : ''),
+      onClick: function () { setWsId(item.id); },
+    },
+      h('span', { className: 'dsh-disk-ws-ico' }, '▸'),
+      h('div', { className: 'dsh-disk-ws-main' },
+        h('div', { className: 'dsh-disk-ws-name dsh-disk-pii' }, item.title || baseName(item.path)),
+        h('div', { className: 'dsh-disk-ws-path dsh-disk-pii' }, truncatePath(item.path, 44)),
+        h('div', { className: 'dsh-disk-ws-meta' },
+          h('span', {}, item.session_count + ' 会话'),
+          h('span', {}, item.artifact_count + ' 产物'),
+          h('span', {}, shortDate(item.last_session_at)),
+        ),
+      ),
+      h('span', { className: 'dsh-disk-ws-size' }, item.bytes === null ? '—' : formatBytes(item.bytes)),
+      item.status === 'missing-dir' ? h('span', { className: 'dsh-disk-tag danger' }, '目录缺失') : null,
+    );
+  });
+
+  var sessionRows = workspace && Array.isArray(workspace.sessions) ? workspace.sessions : [];
+  var sessionList = sessionRows.length === 0
+    ? h('div', { className: 'dsh-disk-empty' }, '这个工作区没有关联会话。')
+    : h('div', { className: 'dsh-disk-session-list' }, sessionRows.map(function (session) {
+        var isBusy = busy === 'archive:' + session.id || busy === 'unarchive:' + session.id || busy === 'pin:' + session.id || busy === 'unpin:' + session.id;
+        var archiveLabel = session.archived ? '取消归档' : '归档';
+        var pinLabel = session.pinned ? '取消固定' : '固定';
+        return h('div', { className: 'dsh-disk-session-row', key: session.id },
+          h('div', { className: 'dsh-disk-session-main' },
+            h('div', { className: 'dsh-disk-session-title dsh-disk-pii' }, session.title || '未命名会话'),
+            h('div', { className: 'dsh-disk-session-sub' },
+              h('span', {}, shortDateTime(session.created_at)),
+              h('span', {}, formatBytes(session.size_bytes)),
+              h('span', {}, (session.event_count || 0) + ' 事件'),
+              session.live ? h('span', { className: 'dsh-disk-tag caution' }, '运行中') : null,
+              session.archived ? h('span', { className: 'dsh-disk-tag muted' }, '已归档') : null,
+              session.pinned ? h('span', { className: 'dsh-disk-tag accent' }, '已固定') : null,
+            ),
+          ),
+          h('div', { className: 'dsh-disk-session-actions' },
+            h('button', { type: 'button', className: 'dsh-disk-soft small', onClick: function () { openSession(session.id); } }, '打开'),
+            h('button', {
+              type: 'button', className: 'dsh-disk-ghost small', disabled: isBusy || (session.live && !session.archived),
+              onClick: function () { act(session.archived ? 'unarchive' : 'archive', session.id); },
+            }, isBusy ? '…' : archiveLabel),
+            h('button', {
+              type: 'button', className: 'dsh-disk-ghost small', disabled: isBusy || (session.archived && !session.pinned),
+              onClick: function () { act(session.pinned ? 'unpin' : 'pin', session.id); },
+            }, isBusy ? '…' : pinLabel),
+          ),
+        );
+      }));
+
+  var wsArtifacts = workspace && Array.isArray(workspace.artifacts) ? workspace.artifacts.slice(0, 4) : [];
+  var workspaceDetail = workspace === null
+    ? h('div', { className: 'dsh-disk-card dsh-disk-empty' }, '选择左侧工作区查看详情。')
+    : h('div', { className: 'dsh-disk-card dsh-disk-detail' },
+        h('div', { className: 'dsh-disk-detail-head' },
+          h('div', null,
+            h('div', { className: 'dsh-disk-detail-title dsh-disk-pii' }, workspace.title || baseName(workspace.path)),
+            h('div', { className: 'dsh-disk-detail-path dsh-disk-pii' }, workspace.path),
+          ),
+          h('div', { className: 'dsh-disk-detail-actions' },
+            h('button', { type: 'button', className: 'dsh-disk-soft small', disabled: !workspace.path, onClick: function () { reveal(workspace.path); } }, '在 Finder 显示'),
+            h('button', { type: 'button', className: 'dsh-disk-ghost small', onClick: function () { setSub('artifacts'); } }, '产物库'),
+          ),
+        ),
+        h('div', { className: 'dsh-disk-detail-stats' },
+          h('span', {}, h('b', {}, workspace.bytes === null ? '—' : formatBytes(workspace.bytes)), ' 磁盘'),
+          h('span', {}, h('b', {}, String(workspace.session_count)), ' 会话'),
+          h('span', {}, h('b', {}, formatBytes(workspace.session_bytes)), ' 会话日志'),
+          h('span', {}, h('b', {}, String(workspace.artifact_count)), ' 产物'),
+          h('span', {}, h('b', {}, formatBytes(workspace.artifact_bytes)), ' 产物文件'),
+          h('span', {}, h('b', {}, shortDate(workspace.last_session_at)), ' 最近会话'),
+        ),
+        h('div', { className: 'dsh-disk-detail-subhead' }, '会话'),
+        sessionList,
+        wsArtifacts.length > 0 ? h('div', { className: 'dsh-disk-detail-subhead' }, '最近产物') : null,
+        wsArtifacts.map(function (item) {
+          return h('button', {
+            key: item.path, type: 'button', className: 'dsh-disk-art-mini',
+            onClick: function () { setSub('artifacts'); setArtPath(item.path); },
+          },
+            h('span', { className: 'dsh-disk-pii' }, item.name),
+            h('span', {}, item.type + ' · ' + formatBytes(item.bytes)),
+          );
+        }),
+        h('div', { className: 'dsh-disk-detail-note' }, '归档只从列表收起，不释放磁盘；产物是 workspace 文件引用，P0 只读。'),
+      );
+
+  var workspaceView = h('div', { className: 'dsh-disk-ws-layout' },
+    h('div', { className: 'dsh-disk-ws-list dsh-disk-card' },
+      h('div', { className: 'dsh-disk-section-head' }, h('b', {}, '工作区'), h('span', {}, workspaces.length + ' · 按磁盘大小')),
+      workspaceRows.length === 0 ? h('div', { className: 'dsh-disk-empty' }, '没有工作区。') : workspaceRows,
+    ),
+    workspaceDetail,
+  );
+
+  var typeCounts = {};
+  artifacts.forEach(function (item) { typeCounts[item.type] = (typeCounts[item.type] || 0) + 1; });
+  var typeChips = ['all', '文档', '表格', '演示', 'HTML', '图片', '压缩包'].map(function (value) {
+    var label = value === 'all' ? '全部' : value;
+    var count = value === 'all' ? artifacts.length : (typeCounts[value] || 0);
+    return h('button', {
+      key: value, type: 'button',
+      className: 'dsh-disk-chip' + (typeFilter === value ? ' on' : ''),
+      onClick: function () { setTypeFilter(value); },
+    }, label + ' ' + count);
+  });
+
+  var artifactRows = filteredArtifacts.map(function (item) {
+    var selected = artifact && item.path === artifact.path;
+    return h('button', {
+      key: item.path, type: 'button',
+      className: 'dsh-disk-art-row' + (selected ? ' on' : ''),
+      onClick: function () { setArtPath(item.path); },
+    },
+      h('span', { className: 'dsh-disk-art-ico' }, (item.type || '?').slice(0, 1)),
+      h('div', { className: 'dsh-disk-art-main' },
+        h('div', { className: 'dsh-disk-art-name dsh-disk-pii' }, item.name),
+        h('div', { className: 'dsh-disk-art-sub' },
+          h('span', { className: 'dsh-disk-pii' }, item.workspace_title || '未归属'),
+          h('span', {}, ' · '),
+          h('span', { className: 'dsh-disk-pii' }, item.deliveries[0] ? item.deliveries[0].session_title : '会话'),
+          h('span', {}, ' · '),
+          h('span', {}, shortDate(item.delivered_at)),
+        ),
+      ),
+      h('span', { className: 'dsh-disk-art-size' }, formatBytes(item.bytes)),
+      h('span', { className: 'dsh-disk-art-ws dsh-disk-pii' }, item.workspace_title || '—'),
+      h('span', { className: 'dsh-disk-art-date' }, shortDate(item.delivered_at)),
+      h('span', { className: 'dsh-disk-art-tags' },
+        item.sensitive ? h('span', { className: 'dsh-disk-tag danger' }, '敏感') : null,
+        item.exists === false ? h('span', { className: 'dsh-disk-tag caution' }, '缺失') : null,
+        item.session_count > 1 ? h('span', { className: 'dsh-disk-tag accent' }, '重复 ' + item.session_count) : null,
+        item.flag === 'keep' ? h('span', { className: 'dsh-disk-tag success' }, '保留') : null,
+        item.flag === 'ignore' ? h('span', { className: 'dsh-disk-tag muted' }, '忽略') : null,
+      ),
+    );
+  });
+
+  var artifactDetail = artifact === null
+    ? h('div', { className: 'dsh-disk-card dsh-disk-empty' }, '没有匹配的产物。')
+    : h('div', { className: 'dsh-disk-card dsh-disk-art-detail' },
+        h('div', { className: 'dsh-disk-art-detail-kicker' }, '产物详情'),
+        h('div', { className: 'dsh-disk-art-detail-title dsh-disk-pii' }, artifact.name),
+        h('div', { className: 'dsh-disk-art-tags' },
+          h('span', { className: 'dsh-disk-tag muted' }, artifact.type),
+          artifact.sensitive ? h('span', { className: 'dsh-disk-tag danger' }, '敏感') : null,
+          artifact.exists === false ? h('span', { className: 'dsh-disk-tag caution' }, '缺失') : h('span', { className: 'dsh-disk-tag success' }, '存在'),
+          artifact.session_count > 1 ? h('span', { className: 'dsh-disk-tag accent' }, '重复 ' + artifact.session_count) : null,
+        ),
+        h('div', { className: 'dsh-disk-art-path dsh-disk-pii' }, artifact.path),
+        h('div', { className: 'dsh-disk-art-stats' },
+          h('span', {}, '大小 ', h('b', {}, formatBytes(artifact.bytes))),
+          h('span', {}, '交付 ', h('b', {}, artifact.deliveries.length + ' 次')),
+          h('span', {}, '工作区 ', h('b', {}, artifact.workspace_title || '—')),
+          h('span', {}, '最近 ', h('b', {}, shortDate(artifact.delivered_at))),
+        ),
+        h('div', { className: 'dsh-disk-art-actions' },
+          h('button', { type: 'button', className: 'dsh-disk-primary small', onClick: function () { if (artifact.deliveries[0]) openSession(artifact.deliveries[0].session_id); } }, '打开原会话'),
+          h('button', { type: 'button', className: 'dsh-disk-soft small', onClick: function () { reveal(artifact.path); } }, '在 Finder 显示'),
+          h('button', { type: 'button', className: 'dsh-disk-ghost small', onClick: function () { if (navigator.clipboard) navigator.clipboard.writeText(artifact.path).then(function () { setNotice('已复制路径'); }).catch(function () {}); } }, '复制路径'),
+        ),
+        h('div', { className: 'dsh-disk-art-warn' }, '产物是 workspace 文件的引用，不是副本。删除会让会话卡片里的链接失效；P0 只读。'),
+        h('div', { className: 'dsh-disk-detail-subhead' }, '出现在 ' + artifact.deliveries.length + ' 次交付'),
+        artifact.deliveries.slice(0, 5).map(function (delivery) {
+          return h('button', {
+            key: delivery.session_id + ':' + delivery.presented_at, type: 'button', className: 'dsh-disk-delivery',
+            onClick: function () { openSession(delivery.session_id); },
+          },
+            h('span', { className: 'dsh-disk-pii' }, delivery.session_title),
+            h('span', {}, shortDate(delivery.presented_at)),
+          );
+        }),
+        h('div', { className: 'dsh-disk-art-flag-actions' },
+          h('button', {
+            type: 'button', className: 'dsh-disk-ghost small' + (artifact.flag === 'keep' ? ' on' : ''),
+            onClick: function () { flag(artifact.path, artifact.flag === 'keep' ? 'clear' : 'keep'); },
+          }, artifact.flag === 'keep' ? '取消保留' : '标记保留'),
+          h('button', {
+            type: 'button', className: 'dsh-disk-ghost small' + (artifact.flag === 'ignore' ? ' on' : ''),
+            onClick: function () { flag(artifact.path, artifact.flag === 'ignore' ? 'clear' : 'ignore'); },
+          }, artifact.flag === 'ignore' ? '取消忽略' : '忽略'),
+        ),
+        h('div', { className: 'dsh-disk-art-note' }, '删除按钮 P1 才会出现，并且必须显示“会断开会话卡片链接”。P0 不提供任何产物删除。'),
+      );
+
+  var artifactsView = h('div', { className: 'dsh-disk-art-layout' },
+    h('div', { className: 'dsh-disk-card dsh-disk-art-list' },
+      h('div', { className: 'dsh-disk-art-toolbar' },
+        h('input', {
+          className: 'dsh-disk-search', type: 'search', placeholder: '搜索文件名或路径（不搜消息正文）',
+          value: query, onChange: function (event) { setQuery(event.target.value); },
+        }),
+        h('div', { className: 'dsh-disk-chips' }, typeChips,
+          h('button', { type: 'button', className: 'dsh-disk-chip danger' + (onlySensitive ? ' on' : ''), onClick: function () { setOnlySensitive(!onlySensitive); } }, '只看敏感'),
+          h('button', { type: 'button', className: 'dsh-disk-chip' + (onlyMissing ? ' on' : ''), onClick: function () { setOnlyMissing(!onlyMissing); } }, '缺失'),
+          h('button', { type: 'button', className: 'dsh-disk-chip' + (onlyDup ? ' on' : ''), onClick: function () { setOnlyDup(!onlyDup); } }, '重复'),
+        ),
+      ),
+      h('div', { className: 'dsh-disk-art-head' },
+        h('span', {}), h('span', {}, '名称'), h('span', { className: 'right' }, '大小'), h('span', {}, '工作区'), h('span', {}, '日期'), h('span', { className: 'right' }, '标签'),
+      ),
+      artifactRows.length === 0 ? h('div', { className: 'dsh-disk-empty' }, '没有匹配的产物。') : artifactRows,
+      h('div', { className: 'dsh-disk-art-foot' }, '显示 ' + filteredArtifacts.length + ' / ' + artifacts.length + ' 个 · 按最近交付排序'),
+    ),
+    artifactDetail,
+  );
+
+  var headerActions = h('div', { className: 'dsh-disk-dsh-head' },
+    h('div', { className: 'dsh-disk-dsh-tabs' },
+      h('button', { type: 'button', className: 'dsh-disk-subtab' + (sub === 'workspace' ? ' on' : ''), onClick: function () { setSub('workspace'); } }, '工作区'),
+      h('button', { type: 'button', className: 'dsh-disk-subtab' + (sub === 'artifacts' ? ' on' : ''), onClick: function () { setSub('artifacts'); } }, '产物库'),
+    ),
+    h('div', { className: 'dsh-disk-dsh-head-actions' },
+      loading ? h('span', { className: 'dsh-disk-status' }, '索引中…') : h('span', { className: 'dsh-disk-status' }, data && data.cached ? '缓存命中' : '已索引'),
+      h('button', { type: 'button', className: 'dsh-disk-ghost small', onClick: function () { loadDsh(true); }, disabled: loading }, '刷新索引'),
+    ),
+  );
+
+  if (loading && data === null) {
+    return h('div', { className: 'dsh-disk-dsh' },
+      headerActions,
+      h('div', { className: 'dsh-disk-skeleton' }, '正在索引 DSH 会话与产物…'),
+    );
+  }
+
+  if (error !== '' && (data === null || data.ok === false)) {
+    return h('div', { className: 'dsh-disk-dsh' },
+      headerActions,
+      h('div', { className: 'dsh-disk-error' }, error,
+        h('button', { type: 'button', className: 'dsh-disk-link', onClick: function () { loadDsh(true); } }, '重试'),
+      ),
+    );
+  }
+
+  return h('div', { className: 'dsh-disk-dsh' },
+    headerActions,
+    notice !== '' ? h('div', { className: 'dsh-disk-notice' }, notice) : null,
+    data && data.error && data.ok !== false ? h('div', { className: 'dsh-disk-notice' }, data.error) : null,
+    strip,
+    totalLine,
+    infoBar,
+    sub === 'workspace' ? workspaceView : artifactsView,
   );
 }
 
@@ -861,6 +1592,9 @@ function apply(ctx) {
   var disposeStyles = ensureStyles();
   if (typeof ctx.effect === 'function') ctx.effect(function () { return disposeStyles; }, 'disk-ops: styles');
 
+  var uiWorkspace = typeof ctx.get === 'function' ? ctx.get('uiWorkspace') : undefined;
+  function Panel() { return h(DiskPanel, { uiWorkspace: uiWorkspace }); }
+
   ctx.slots.inject('settings.section', function () {
     return ctx.slots.register({
       name: 'settings.section',
@@ -868,11 +1602,9 @@ function apply(ctx) {
       order: 90,
       label: function () { return '磁盘空间'; },
       inject: function () { return {}; },
-    }, DiskPanel);
+    }, Panel);
   });
 
-  // Left-rail icon + keyed main panel: each panellist id addresses the
-  // matching `main` key (verified against the live slot catalog).
   try {
     ctx.slots.inject('sidebar.panellist', function () {
       return ctx.slots.register({
@@ -887,7 +1619,7 @@ function apply(ctx) {
   }
   try {
     ctx.slots.inject('main', function () {
-      return ctx.slots.register({ name: 'main', key: 'disk-ops' }, DiskPanel);
+      return ctx.slots.register({ name: 'main', key: 'disk-ops' }, Panel);
     });
   } catch (error) {
     if (typeof console !== 'undefined') console.warn('disk-ops: main slot unavailable', error);

@@ -3,3 +3,11 @@ dist/
 build/
 npm-cache/
 .DS_Store
+
+# Internal design-review drafts (contain real workspace names; keep local)
+docs/ui-*.md
+docs/ui-*.html
+docs/ui-*.png
+docs/dsh-wireframes.html
+docs/dsh-wireframe-*.png
+docs/dsh-integration-2026-11-29.md

@@ -55,24 +55,46 @@ DSH 的“插件”发布单位是 **bundle 包**：一个 npm 包，manifest �
 
 ```bash
 cd disk-ops
-npm view dsh-disk-ops version      # 名称可用性（本机查为 404）
-node scripts/publish.mjs           # 构建 + 24 个测试 + 打包 + 校验
+npm view dsh-disk-ops version      # 发布前应看到上一个版本（0.1.2）
+node scripts/publish.mjs           # 构建 + 29 个测试 + 打包 + 校验
 ```
 
 `scripts/publish.mjs` 会失败于：patch 里出现 `file://` 或仓库绝对路径、缺 `dsh.bundle/client`、缺 locale/icon、icon 超 256 KiB、client id 与包名不一致、tarball 里出现 `dist/`。
 
-产物：`build/dsh-disk-ops-0.1.2.tgz`。可先本地装这个 tarball 验证：
+产物：`build/dsh-disk-ops-0.2.0.tgz`。可先本地装这个 tarball 验证：
 
 ```text
-plugin_manager install_bundle target="$PWD/build/dsh-disk-ops-0.1.2.tgz"
+plugin_manager install_bundle target="$PWD/build/dsh-disk-ops-0.2.0.tgz"
 ```
+
+## 0.2.0 发布状态（2026-11-29）
+
+- **已发布到 npm**：`dsh-disk-ops@0.2.0`，`dist-tags.latest = 0.2.0`，发布账号 `pasonwang`。
+  - 包页：https://www.npmjs.com/package/dsh-disk-ops
+  - tarball：https://registry.npmjs.org/dsh-disk-ops/-/dsh-disk-ops-0.2.0.tgz
+- 发布需要 npm 2FA；CLI 会提示 `Press ENTER to open in the browser...`，浏览器完成认证后返回终端。已确认 registry 写入（`PUT 202`）。
+- 刚发布后 `npm view dsh-disk-ops@0.2.0` 可能短暂 404，属于 registry 传播延迟；本次约 90 秒后可见。验证命令：
+
+```bash
+npm view dsh-disk-ops@0.2.0 version dist.tarball \
+  --registry=https://registry.npmjs.org --prefer-online
+```
+
+- 本机仍安装本地 bundle `dsh-disk-ops+0.2.0+413f589dafcf`，功能验证通过；也可从 registry 安装：
+
+```text
+plugin_manager install_bundle target="dsh-disk-ops@0.2.0" registry="https://registry.npmjs.org"
+```
+
+- 本地发布包：`build/dsh-disk-ops-0.2.0.tgz`（52 files，5.1 MB）；npm 侧发布时的 shasum 为 `c72273fe90282828b7524549c886f5ff4bf56fac`。
+- 市场索引已更新到 `market/index.json`（0.2.0）。
 
 ## 上传 npm
 
 ```bash
 npm login
 node scripts/publish.mjs --publish
-# 可选：--tag next / --registry https://registry.npmjs.org
+# 可选：--tag next / --registry https://registry.npmjs.org / --otp 123456
 ```
 
 用户安装：

@@ -90,7 +90,8 @@ export const STYLES = `
 .dsh-disk-card-head { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
 .dsh-disk-card-title { font-size: 13.5px; font-weight: 650; }
 .dsh-disk-card-sub { font-size: 10.5px; color: var(--muted); margin-top: 1px; }
-.dsh-disk-status { margin-left: auto; font-size: 9.5px; color: var(--muted); white-space: nowrap; }
+.dsh-disk-map-tools { margin-left: auto; display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.dsh-disk-map-tools .dsh-disk-status { margin-left: 2px; font-size: 9.5px; color: var(--muted); white-space: nowrap; }
 .dsh-disk-map-wrap { position: relative; margin-top: 7px; }
 .dsh-disk-map { display: block; width: 100%; aspect-ratio: 1000 / 440; border-radius: 10px; background: var(--surface-2); overflow: hidden; }
 .dsh-disk-cell { cursor: pointer; }

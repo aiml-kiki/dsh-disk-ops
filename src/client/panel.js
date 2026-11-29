@@ -416,6 +416,17 @@ function SpaceView() {
     return function () { clearTimeout(timer); };
   }, [located]);
 
+  React.useEffect(function () {
+    function onKeyDown(event) {
+      if (event.altKey && (event.key === 'ArrowUp' || event.key === 'Up')) {
+        event.preventDefault();
+        back();
+      }
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return function () { window.removeEventListener('keydown', onKeyDown); };
+  }, [stack]);
+
   function refreshAll() {
     setRefreshing(true);
     setPlan(null);
@@ -806,13 +817,24 @@ function SpaceView() {
       h('i', { className: 'dsh-disk-swatch', style: { background: categoryColor(category) } }), category);
   }));
 
+  var mapName = current === null ? '家目录' : (current.split('/').filter(Boolean).pop() || '家目录');
   var mapCard = h('div', { className: 'dsh-disk-card dsh-disk-map-card' },
     h('div', { className: 'dsh-disk-card-head' },
       h('div', null,
-        h('div', { className: 'dsh-disk-card-title' }, '空间地图' + (current === null ? ' · 家目录' : '')),
+        h('div', { className: 'dsh-disk-card-title', title: current || undefined }, '空间地图 · ' + mapName),
         h('div', { className: 'dsh-disk-card-sub' }, '面积 = 占用 · 颜色 = 类别 / 目录 · 绿点 = 可清理'),
       ),
-      h('div', { className: 'dsh-disk-status' }, status),
+      h('div', { className: 'dsh-disk-map-tools' },
+        stack.length > 0 ? h('button', {
+          type: 'button', className: 'dsh-disk-soft small', title: '返回上一级（Alt+↑）',
+          onClick: back,
+        }, '← 上一级') : null,
+        current !== null ? h('button', {
+          type: 'button', className: 'dsh-disk-ghost small', title: '回到顶层家目录',
+          onClick: function () { goTo(-1); },
+        }, '家目录') : null,
+        h('div', { className: 'dsh-disk-status' }, status),
+      ),
     ),
     h('div', { className: 'dsh-disk-map-wrap' + (pending ? ' pending' : '') },
       report === null

@@ -80,7 +80,7 @@ npm view dsh-disk-ops@0.2.0 version dist.tarball \
   --registry=https://registry.npmjs.org --prefer-online
 ```
 
-- 本机仍安装本地 bundle `dsh-disk-ops+0.2.0+413f589dafcf`，功能验证通过；也可从 registry 安装：
+- 本机仍安装本地 bundle `dsh-disk-ops+0.2.0+52730dded70d`，功能验证通过；也可从 registry 安装：
 
 ```text
 plugin_manager install_bundle target="dsh-disk-ops@0.2.0" registry="https://registry.npmjs.org"

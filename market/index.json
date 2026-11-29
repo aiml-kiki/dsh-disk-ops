@@ -59,13 +59,13 @@
           "macos"
         ],
         "sortKeys": {
-          "updated": 1795958550
+          "updated": 1795959200
         }
       },
       "versions": [
         {
-          "version": "0.2.0",
-          "publishTimestamp": 1795958550,
+          "version": "0.2.1",
+          "publishTimestamp": 1795959200,
           "source": {
             "type": "npm"
           },

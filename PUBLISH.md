@@ -69,16 +69,13 @@ plugin_manager install_bundle target="$PWD/build/dsh-disk-ops-0.2.0.tgz"
 
 ## 0.2.1 发布状态（2026-11-29）
 
-- 0.2.1 已构建：`build/dsh-disk-ops-0.2.1.tgz`（28 files，约 534 KB），包含空间地图返回控件与脱敏 README 配图；发布包只带 3 张公开截图，不含内部设计稿。
-- npm 2FA 尚未完成，0.2.1 未发布；线上 `latest` 仍是 0.2.0。完成浏览器 2FA 后执行：
-
-```bash
-cd /Users/pason/Documents/deepseek-harness/default-workspace/disk-ops
-npm publish ./build/dsh-disk-ops-0.2.1.tgz \
-  --registry=https://registry.npmjs.org --access public
-```
-
-- 发布成功后再运行 `node scripts/market-index.mjs`，把市场索引切到 0.2.1，并提交 `market/index.json` / `market/awesome-dsh-plugin.yml`。
+- **已发布到 npm**：`dsh-disk-ops@0.2.1`，`dist-tags.latest = 0.2.1`。
+  - 包页：https://www.npmjs.com/package/dsh-disk-ops
+  - tarball：https://registry.npmjs.org/dsh-disk-ops/-/dsh-disk-ops-0.2.1.tgz
+- 本版包含空间地图 `← 上一级` / `家目录` / `Alt+↑` 返回，以及脱敏 README 配图；发布包 28 files / ~547 KB，只带 3 张公开截图。
+- 发布使用 `pasonwang` + 浏览器 2FA；registry 已写入 `PUT 202`，传播约 2 分钟后 `latest = 0.2.1`。
+- GitHub Release：https://github.com/aiml-kiki/dsh-disk-ops/releases/tag/v0.2.1（附 `dsh-disk-ops-0.2.1.tgz`）。
+- 市场索引已更新到 0.2.1：`https://cdn.jsdelivr.net/gh/aiml-kiki/dsh-disk-ops@main/market/index.json`。
 
 ## 0.2.0 发布状态（2026-11-29）
 

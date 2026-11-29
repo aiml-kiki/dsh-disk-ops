@@ -39,6 +39,8 @@ plugin_manager install_bundle target="dsh-disk-ops@0.2.1" registry="https://regi
 
 发布流程、检查清单与市场索引见 [PUBLISH.md](PUBLISH.md)。
 
+GitHub Release：<https://github.com/aiml-kiki/dsh-disk-ops/releases/tag/v0.2.1>
+
 插件市场索引：`https://cdn.jsdelivr.net/gh/aiml-kiki/dsh-disk-ops@main/market/index.json`
 
 ## 空间

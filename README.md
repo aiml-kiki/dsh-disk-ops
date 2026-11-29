@@ -37,7 +37,7 @@ plugin_manager install_bundle target="$PWD"
 plugin_manager install_bundle target="dsh-disk-ops@0.2.1" registry="https://registry.npmjs.org"
 ```
 
-发布流程、检查清单与市场索引见 [PUBLISH.md](PUBLISH.md)。
+发布流程、检查清单与市场索引见 [PUBLISH.md](PUBLISH.md)；完整发布/提交流程见 [RELEASE.md](RELEASE.md)。
 
 GitHub Release：<https://github.com/aiml-kiki/dsh-disk-ops/releases/tag/v0.2.1>
 

@@ -67,7 +67,7 @@ if (!skipTests) {
 await rm(stage, { recursive: true, force: true });
 await mkdir(stage, { recursive: true });
 const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
-const entries = ['lib', 'bin', 'locale', 'icon.svg', 'screenshots.json', 'README.md', 'DESIGN.md', 'PUBLISH.md', 'CHANGELOG.md', 'LICENSE'];
+const entries = ['lib', 'bin', 'locale', 'icon.svg', 'screenshots.json', 'README.md', 'DESIGN.md', 'PUBLISH.md', 'RELEASE.md', 'CHANGELOG.md', 'LICENSE'];
 for (const entry of entries) {
   await cp(join(root, entry), join(stage, entry), { recursive: true });
 }

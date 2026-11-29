@@ -1,5 +1,7 @@
 # 发布为 DSH 插件
 
+> 完整可执行流程（npm / git / release / 市场 / 社区 PR / 审计）见 [RELEASE.md](RELEASE.md)。
+
 DSH 的“插件”发布单位是 **bundle 包**：一个 npm 包，manifest 里声明 `dsh.bundle.patch`，可选声明 `dsh.client` 提供 Web UI。发布有两条独立通道：
 
 1. **npm registry（必须）**：用户用 `plugin_manager install_bundle target="dsh-disk-ops"` 直接安装。

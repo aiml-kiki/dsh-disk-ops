@@ -24,7 +24,8 @@
     "CHANGELOG.md",
     "LICENSE",
     "docs",
-    "screenshots.json"
+    "screenshots.json",
+    "RELEASE.md"
   ],
   "engines": {
     "node": ">=22",
@@ -36,7 +37,9 @@
     "install:plugin": "node scripts/install.mjs",
     "publish:check": "node scripts/publish.mjs",
     "publish:npm": "node scripts/publish.mjs --publish",
-    "market:index": "node scripts/market-index.mjs"
+    "market:index": "node scripts/market-index.mjs",
+    "release:verify": "node scripts/verify-release.mjs",
+    "release:verify:final": "node scripts/verify-release.mjs --final"
   },
   "dsh": {
     "bundle": {

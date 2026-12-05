@@ -47,6 +47,20 @@ function shortName(name, max) {
   return name.slice(0, Math.max(1, max - 1)) + '…';
 }
 
+function fitLabel(name, maxPx, fontPx) {
+  if (typeof name !== 'string') return '';
+  var used = 0;
+  var out = '';
+  for (var ch of name) {
+    var wide = /[\u2E80-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF]/.test(ch);
+    var width = wide ? fontPx : fontPx * 0.56;
+    if (used + width > maxPx) return out ? out + '…' : name.slice(0, 1);
+    used += width;
+    out += ch;
+  }
+  return out;
+}
+
 function baseName(path) {
   var parts = String(path || '').split('/').filter(Boolean);
   return parts.length > 0 ? parts[parts.length - 1] : String(path || '');
@@ -461,7 +475,7 @@ function SpaceView(props) {
   }, []);
 
   function loadAudit() {
-    jget('/disk-ops/audit?limit=4&t=' + Date.now())
+    jget('/disk-ops/audit?limit=6&t=' + Date.now())
       .then(function (data) { setAudit(data && Array.isArray(data.entries) ? data.entries : []); })
       .catch(function () {});
   }
@@ -652,6 +666,52 @@ function SpaceView(props) {
       .finally(function () { setBusy(''); });
   }
 
+  function restoreTrash(entry) {
+    if (!entry || !entry.trash_path) { setNotice('这条记录没有可恢复的废纸篓路径。'); return Promise.resolve(false); }
+    setBusy('restore');
+    setNotice('');
+    return jpost('/disk-ops/trash/restore', { path: entry.path, trash_path: entry.trash_path })
+      .then(function (data) {
+        if (data && data.ok) {
+          setResult(null);
+          refreshAll();
+          loadAudit();
+          setNotice('已恢复：' + truncatePath(entry.path, 72));
+          return true;
+        }
+        setNotice('恢复失败：' + ((data && (data.message || data.error)) || '未知错误'));
+        return false;
+      })
+      .catch(function (problem) { setNotice('恢复失败：' + problem.message); return false; })
+      .finally(function () { setBusy(''); });
+  }
+
+  function restoreResult() {
+    var items = (result && Array.isArray(result.trashed) ? result.trashed : []).filter(function (item) { return item.trash_path; });
+    if (items.length === 0) { setNotice('本次删除没有可恢复的废纸篓路径。'); return; }
+    setBusy('restore-all');
+    setNotice('');
+    var restored = 0;
+    var failed = [];
+    items.reduce(function (promise, item) {
+      return promise.then(function () {
+        return jpost('/disk-ops/trash/restore', { path: item.path, trash_path: item.trash_path })
+          .then(function (data) {
+            if (data && data.ok) restored += 1;
+            else failed.push((data && (data.message || data.error)) || item.path);
+          })
+          .catch(function (problem) { failed.push(problem.message); });
+      });
+    }, Promise.resolve()).then(function () {
+      setResult(null);
+      refreshAll();
+      loadAudit();
+      setNotice(restored > 0
+        ? '已恢复 ' + restored + ' 项' + (failed.length ? '；' + failed.length + ' 项失败：' + failed.join('；') : '')
+        : '恢复失败：' + failed.join('；'));
+    }).finally(function () { setBusy(''); });
+  }
+
   function confirmPlan() {
     if (plan === null) return;
     setBusy('clean');
@@ -780,15 +840,16 @@ function SpaceView(props) {
   });
 
   var treemap = null;
+  var mapLabels = [];
   if (report !== null && report.scan_status !== 'restricted') {
     var mapEntries = aggregateMapEntries(sized);
     var rects = layoutTreemap(mapEntries.map(function (entry) { return { key: entry.path, value: entry.size }; }),
-      { x: 0, y: 0, w: 1000, h: 440 });
+      { x: 0, y: 0, w: 1000, h: 300 });
     var byPath = {};
     mapEntries.forEach(function (entry) { byPath[entry.path] = entry; });
     treemap = h('svg', {
       className: 'dsh-disk-map',
-      viewBox: '0 0 1000 440',
+      viewBox: '0 0 1000 300',
       preserveAspectRatio: 'none',
       role: 'group',
       'aria-label': '磁盘占用树图',
@@ -814,20 +875,33 @@ function SpaceView(props) {
           rx: Math.min(7, rect.w / 6, rect.h / 6),
           fill: color,
         }),
-        rect.w > 70 && rect.h > 34
-          ? h('text', { x: rect.x + 9, y: rect.y + 19, className: 'dsh-disk-cell-name' }, shortName(entry.name, Math.floor(rect.w / 9)))
-          : null,
-        rect.w > 70 && rect.h > 52
-          ? h('text', { x: rect.x + 9, y: rect.y + 36, className: 'dsh-disk-cell-size' }, formatBytes(entry.size))
-          : null,
         ownsReclaim && rect.w > 56 && rect.h > 30
           ? h('circle', { cx: rect.x + rect.w - 12, cy: rect.y + 12, r: 3.5, className: 'dsh-disk-cell-dot' })
           : null,
-        ownsReclaim && rect.w > 118 && rect.h > 58
-          ? h('text', { x: rect.x + 9, y: rect.y + rect.h - 10, className: 'dsh-disk-cell-count' }, underReclaim.count + ' 项可清理')
-          : null,
       );
     }));
+    rects.forEach(function (rect, index) {
+      if (rect.w <= 70 || rect.h <= 34) return;
+      var entry = byPath[rect.key] || { name: rect.key, is_dir: true, size: rect.value, path: rect.key };
+      var underReclaim = reclaimUnder(entry.path);
+      mapLabels.push(h('div', {
+        key: 'm' + index,
+        className: 'dsh-disk-map-label',
+        title: entry.path,
+        style: {
+          left: (rect.x / 10) + '%',
+          top: (rect.y / 3) + '%',
+          width: 'calc(' + (rect.w / 10) + '% - 10px)',
+          height: 'calc(' + (rect.h / 3) + '% - 10px)',
+        },
+      },
+        h('span', { className: 'dsh-disk-map-label-name' }, entry.name),
+        rect.h > 52 ? h('span', { className: 'dsh-disk-map-label-size' }, formatBytes(entry.size)) : null,
+        underReclaim.count > 0 && rect.w > 118 && rect.h > 58
+          ? h('span', { className: 'dsh-disk-map-label-count' }, underReclaim.count + ' 项可清理')
+          : null,
+      ));
+    });
   }
 
   var status = pending
@@ -839,23 +913,23 @@ function SpaceView(props) {
       (report.generated_at ? ' · ' + new Date(report.generated_at).toLocaleTimeString() : '') +
       (total > 0 ? ' · 本层 ' + formatBytes(total) : ''));
 
+  var heroSub = suggestions === null ? '正在匹配清理规则…'
+    : scopeStats.safeCount > 0
+      ? scopeStats.safeCount + ' 项安全缓存、日志与包管理器；' +
+        (scopeStats.cautionCount > 0 ? '另有 ' + scopeStats.cautionCount + ' 项谨慎；' : '') +
+        '移入废纸篓，可放回。'
+      : (scopeStats.cautionCount > 0
+          ? '当前范围只有 ' + scopeStats.cautionCount + ' 项谨慎项；可在右侧逐项勾选。'
+          : '当前范围没有命中清理规则的可回收项；可以先看看大文件或手动选择。');
+  var heroScope = (sugScope === 'all' ? '全部建议' : current === null ? '家目录范围' : '当前：' + truncatePath(current, 44)) +
+    ' · 移入废纸篓后，清空废纸篓才可能释放空间。';
   var hero = h('div', { className: 'dsh-disk-hero' },
+    h('div', { className: 'dsh-disk-kicker' }, '建议检查 · ' + scopeLabel),
     h('div', { className: 'dsh-disk-hero-copy' },
-      h('div', { className: 'dsh-disk-kicker' }, '建议检查 · ' + scopeLabel),
-      h('div', { className: 'dsh-disk-hero-num' }, suggestions === null ? '—' : formatBytes(scopeStats.safeSum)),
-      h('div', { className: 'dsh-disk-hero-sub' },
-        suggestions === null ? '正在匹配清理规则…'
-          : scopeStats.safeCount > 0
-            ? scopeStats.safeCount + ' 项安全缓存、日志与包管理器；' +
-              (scopeStats.cautionCount > 0 ? '另有 ' + scopeStats.cautionCount + ' 项谨慎；' : '') +
-              '移入废纸篓，可放回。'
-            : (scopeStats.cautionCount > 0
-                ? '当前范围只有 ' + scopeStats.cautionCount + ' 项谨慎项；可在右侧逐项勾选。'
-                : '当前范围没有命中清理规则的可回收项；可以先看看大文件或手动选择。')),
-      h('div', { className: 'dsh-disk-hero-note' },
-        (sugScope === 'all' ? '全部建议' : current === null ? '家目录范围' : '当前：' + truncatePath(current, 44)) +
-        ' · 移入废纸篓后，清空废纸篓才可能释放空间。'),
-    ),
+      h('div', { className: 'dsh-disk-hero-num' }, suggestions === null ? '—' : formatBytes(scopeStats.safeSum))),
+    h('div', { className: 'dsh-disk-hero-body' },
+      h('div', { className: 'dsh-disk-hero-sub' }, heroSub),
+      h('div', { className: 'dsh-disk-hero-note' }, heroScope)),
     h('div',{className:'dsh-disk-hero-metrics'},
       h('div',{className:'dsh-disk-hero-metric'},h('span',{},'磁盘可用'),h('strong',{},disk ? formatBytes(disk.free) : '—')),
       h('div',{className:'dsh-disk-hero-metric'},h('span',{},'已选待处理'),h('strong',{},formatBytes(selectedTotal)),h('span',{},selectedList.length+' 项'))),
@@ -906,7 +980,9 @@ function SpaceView(props) {
               h('div', { className: 'dsh-disk-restricted-title' }, '受 macOS 隐私保护'),
               h('div', { className: 'dsh-disk-restricted-sub' }, '这是其他 App 的数据目录，系统不授予读取权限；体积已计入上一层，但无法展开明细。'),
             )
-          : mapMode === 'map' ? treemap : h('div', { className:'dsh-disk-ranked' }, sized.map(function (entry) { return h('button', { key:entry.path,type:'button',className:'dsh-disk-ranked-row',onClick:function () { onCellClick(entry); } },h('span', {className:'dsh-disk-name'}, entry.name),h('span',{},formatBytes(entry.size))); })),
+          : mapMode === 'map'
+            ? h('div', { className: 'dsh-disk-map-canvas' }, treemap, h('div', { className: 'dsh-disk-map-labels' }, mapLabels))
+            : h('div', { className:'dsh-disk-ranked' }, sized.map(function (entry) { return h('button', { key:entry.path,type:'button',className:'dsh-disk-ranked-row',onClick:function () { onCellClick(entry); } },h('span', {className:'dsh-disk-name'}, entry.name),h('span',{},formatBytes(entry.size))); })),
       report !== null && report.scan_status !== 'restricted' && sized.length === 0
         ? h('div', { className: 'dsh-disk-empty dsh-disk-map-empty' }, '这一层没有可测量的大小（权限或空目录）')
         : null,
@@ -1139,11 +1215,24 @@ function SpaceView(props) {
       )
     : null;
 
+  var resultRestorable = result && Array.isArray(result.trashed)
+    ? result.trashed.filter(function (item) { return item.trash_path; })
+    : [];
   var resultCard = result !== null
     ? h('div', { className: 'dsh-disk-result' },
         '已移入废纸篓 ' + (result.trashed ? result.trashed.length : 0) + ' 项 · ' + formatBytes(result.total || 0) +
         (result.skipped && result.skipped.length > 0 ? '，跳过 ' + result.skipped.length + ' 项' : ''),
         h('div',{},'移入废纸篓不等于空间已释放。请在 Finder 废纸篓中检查；是否支持“放回原处”取决于实际移入方式。'),
+        resultRestorable.length > 0
+          ? h('div', { className: 'dsh-disk-inline-actions' },
+              h('button', {
+                type: 'button', className: 'dsh-disk-soft',
+                disabled: busy !== '',
+                onClick: restoreResult,
+              }, busy === 'restore-all' ? '撤销中…' : '撤销本次删除 (' + resultRestorable.length + ')'),
+              h('span', { className: 'dsh-disk-meta' }, '按记录的废纸篓路径恢复；原路径已存在时不会覆盖。'),
+            )
+          : h('div', { className: 'dsh-disk-meta' }, '本次删除没有记录到可恢复的废纸篓路径；仍可在 Finder 废纸篓中手动放回。'),
         (result.skipped || []).map(function(item) { return h('div',{key:item.path},h('span',{className:'dsh-disk-plan-path'},item.path),'：'+item.reason); }),
         result.skipped && result.skipped.length ? h('button',{type:'button',className:'dsh-disk-ghost',onClick:function(){var next={};Object.keys(selected).forEach(function(key){next[key]=selected[key];});result.skipped.forEach(function(item){next[item.path]={path:item.path,name:baseName(item.path),manual:true,size:0};});setSelected(next);setPlan(null);setNotice('已加入跳过项，请重新检查计划；文件会重新校验。');}},'重新检查跳过项') : null,
       )
@@ -1166,14 +1255,29 @@ function SpaceView(props) {
       )
     : null;
 
+  var restoredTrashPaths = {};
+  audit.forEach(function (entry) {
+    if (entry.action === 'restore' && entry.ok === true && entry.trash_path) restoredTrashPaths[entry.trash_path] = true;
+  });
   var auditCard = h('div', { className: 'dsh-disk-audit' },
     h('div', { className: 'dsh-disk-audit-head' }, '最近清理'),
     audit.length === 0
       ? h('div', { className: 'dsh-disk-audit-empty' }, '还没有清理记录')
       : audit.slice().reverse().map(function (entry, index) {
+          var label = entry.action === 'trash' ? '已移入废纸篓'
+            : entry.action === 'restore' ? '已恢复'
+              : entry.action === 'trash-empty' ? '已清空废纸篓'
+                : (entry.action || '记录');
           return h('div', { className: 'dsh-disk-audit-row', key: index },
-            h('span', { className: 'dsh-disk-audit-path', title: entry.path }, truncatePath(entry.path, 38)),
-            h('span', {}, (entry.action === 'trash' ? '已移入废纸篓' : entry.action) + ' · ' + shortDate(entry.ts)),
+            h('span', { className: 'dsh-disk-audit-path', title: entry.path }, truncatePath(entry.path, 34)),
+            h('span', { className: 'dsh-disk-audit-action' }, label + ' · ' + shortDate(entry.ts)),
+            entry.action === 'trash' && entry.ok === true && entry.trash_path && !restoredTrashPaths[entry.trash_path]
+              ? h('button', {
+                  type: 'button', className: 'dsh-disk-link', disabled: busy !== '',
+                  title: '从废纸篓恢复到原路径',
+                  onClick: function () { restoreTrash(entry); },
+                }, '撤销')
+              : null,
           );
         }),
   );
@@ -1385,10 +1489,26 @@ function DshView(props) {
     h('input',{type:props.privacy?'password':'search',className:'dsh-disk-search',value:query,placeholder:view==='sessions'?'搜索会话标题、工作区或标签':'搜索文件名、路径或工作区','aria-label':'搜索会话或产物',onChange:function(event){setQuery(event.target.value);}}),
     view==='sessions'?chips([['active','活跃'],['archived','已归档'],['all','全部']],filter,setFilter):chips([['all','全部'],['keep','保留'],['missing','缺失'],['shared','多会话引用'],['图片','图片'],['文档','文档'],['PDF','PDF']],type,setType),
     view==='sessions'?button(favorites?'只看收藏：开':'只看收藏',function(){setFavorites(!favorites);}):button(showIgnored?'显示已忽略：开':'显示已忽略',function(){setShowIgnored(!showIgnored);}));
+  var workspaceSessions = workspaces.reduce(function (sum, workspace) { return sum + (workspace.session_count || 0); }, 0);
+  var workspaceArtifacts = workspaces.reduce(function (sum, workspace) { return sum + (workspace.artifact_count || 0); }, 0);
   var workspaceList = h('nav',{className:'dsh-disk-card dsh-disk-workspace-nav','aria-label':'工作区筛选'},
-    h('div',{className:'dsh-disk-section-head'},h('b',{},'工作区')),
-    h('button',{type:'button',className:'dsh-disk-workspace-all'+(!wsId?' on':''),onClick:function(){setWsId('');setChecked({});}},'全部工作区'),
-    workspaces.map(function (workspace) { return h('button',{key:workspace.id,type:'button',className:'dsh-disk-ws-row'+(workspace.id===wsId?' on':''),onClick:function(){setWsId(workspace.id);setChecked({});setPreviewPath('');}},h('span',{className:'dsh-disk-ws-name'},p(workspace.title)),h('span',{className:'dsh-disk-meta'},workspace.session_count+' 会话 · '+workspace.artifact_count+' 产物'),workspace.status==='missing-dir'?h('span',{className:'dsh-disk-tag caution'},'目录缺失'):null); }),
+    h('div',{className:'dsh-disk-ws-head'},
+      h('b',{className:'dsh-disk-ws-head-title'},'工作区筛选'),
+      h('span',{className:'dsh-disk-ws-head-count'},workspaces.length + ' 个')),
+    h('button',{type:'button',className:'dsh-disk-ws-all'+(!wsId?' on':''),onClick:function(){setWsId('');setChecked({});}},
+      h('span',{className:'dsh-disk-ws-all-name'},'全部工作区'),
+      h('span',{className:'dsh-disk-ws-all-meta'},workspaceSessions+' 会话 · '+workspaceArtifacts+' 产物')),
+    workspaces.map(function (workspace) {
+      var title = workspace.title || baseName(workspace.path) || workspace.id || '未命名工作区';
+      var recent = workspace.last_session_at ? ' · 最近 ' + shortDateTime(workspace.last_session_at) : '';
+      return h('button',{key:workspace.id,type:'button',className:'dsh-disk-ws-row'+(workspace.id===wsId?' on':''),title:workspace.path || title,'aria-pressed':workspace.id===wsId,onClick:function(){setWsId(workspace.id);setChecked({});setPreviewPath('');}},
+        h('span',{className:'dsh-disk-ws-row-top'},
+          h('i',{className:'dsh-disk-ws-dot','aria-hidden':'true'}),
+          h('span',{className:'dsh-disk-ws-name',style:{display:'block',color:'var(--text)'}},p(title))),
+        h('span',{className:'dsh-disk-ws-path'},p(truncatePath(workspace.path || '', 38) || '路径不可用')),
+        h('span',{className:'dsh-disk-ws-stats'},workspace.session_count+' 会话 · '+workspace.artifact_count+' 产物'+recent),
+        workspace.status==='missing-dir'?h('span',{className:'dsh-disk-tag caution'},'目录缺失'):null);
+    }),
     h('p',{className:'dsh-disk-detail-note'},'归档只收起会话，不释放磁盘。'));
   var list = h('section',{className:'dsh-disk-card dsh-disk-managed-sessions'},
     h('div',{className:'dsh-disk-card-head'},h('b',{},'会话 · '+sortedSessions.length),button('批量归档',batchArchive,false,busy!==''||!Object.keys(checked).some(function(id){return checked[id];}))),
@@ -1444,7 +1564,7 @@ function DshView(props) {
     h('div',{className:'dsh-disk-inline-form'},h('label',{},'单文件 MB ',h('input',{type:'number',min:1,value:budget.file,onChange:function(event){setBudget(Object.assign({},budget,{file:event.target.value}));}})),h('label',{},'合计 MB ',h('input',{type:'number',min:1,value:budget.total,onChange:function(event){setBudget(Object.assign({},budget,{total:event.target.value}));}})),button('保存版本预算',function(){action('/disk-ops/assets/settings',{max_file_bytes:Number(budget.file)*1000000,max_total_bytes:Number(budget.total)*1000000});},false,busy!=='')),
     h('div',{className:'dsh-disk-meta'},'当前预算：单文件 '+formatBytes(settings.max_file_bytes||50000000)+' / 合计 '+formatBytes(settings.max_total_bytes||500000000)+'。超额拒绝保存，不自动删除旧版本。')):null;
   return h('div',{className:'dsh-disk-dsh'},head,notice?h('div',{className:'dsh-disk-notice',role:'status'},props.privacy?'操作状态已更新；隐私模式隐藏详细信息。':notice):null,trackingNode,settingsNode,controls,
-    !data&&loading?h('div',{className:'dsh-disk-skeleton'},'正在索引会话与产物…'):h('div',{className:'dsh-disk-management '+(view==='library'?'library':'')},workspaceList,view==='sessions'?list:null,view==='sessions'?detail:h('section',{className:'dsh-disk-card dsh-disk-library'},h('h3',{},'产物库 · '+selectedPaths.length),h('div',{className:'dsh-disk-detail-note'},'当前文件引用，不是历史快照。工作区筛选在左侧。'),previewNode,selectedPaths.map(pathRow),selectedPaths.length?null:h('div',{className:'dsh-disk-empty'},'没有匹配的产物。'))));
+    !data&&loading?h('div',{className:'dsh-disk-skeleton'},'正在索引会话与产物…'):h('div',{className:'dsh-disk-management '+(view==='library'?'library':'')},workspaceList,view==='sessions'?list:null,view==='sessions'?detail:h('section',{className:'dsh-disk-card dsh-disk-library'},h('h3',{},'产物库 · '+selectedPaths.length),h('div',{className:'dsh-disk-detail-note'},'当前文件引用，不是历史快照。工作区筛选在左侧。'),previewNode,h('div',{className:'dsh-disk-library-list'},selectedPaths.map(pathRow),selectedPaths.length?null:h('div',{className:'dsh-disk-empty'},'没有匹配的产物。')))));
 }
 
 function DiskIcon() {

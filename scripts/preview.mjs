@@ -18,6 +18,7 @@ const sessions = [
 ];
 const artifacts = [{ path: workspace + '/report.md', name: 'report.md', bytes: 18_420, type: '文档', exists: true, workspace_id: 'w1', workspace_title: 'Alpha 项目', session_count: 2, delivered_at: now,
   deliveries: [{ session_id: 's1', session_title: sessions[0].title, presented_at: now }, { session_id: 's2', session_title: sessions[1].title, presented_at: now }] }];
+for (let i = 2; i <= 28; i += 1) artifacts.push({ path: workspace + '/artifact-' + i + '.md', name: 'artifact-' + i + '.md', bytes: 1200 * i, type: '文档', exists: true, workspace_id: 'w1', workspace_title: 'Alpha 项目', session_count: 1, delivered_at: now, deliveries: [{ session_id: 's1', session_title: sessions[0].title, presented_at: now }] });
 const links = [{ id: 'l1', path: artifacts[0].path, session_id: 's1', relation: 'delivery', state: 'confirmed', reason: 'DSH 明确交付记录' },
   { id: 'l2', path: workspace + '/chart.png', session_id: 's1', relation: 'candidate', state: 'pending', reason: '文件修改时间位于会话活动期间，待确认' },
   { id: 'l3', path: workspace + '/analysis.js', session_id: 's1', relation: 'modified', state: 'confirmed', reason: '会话工具成功修改' }];
@@ -56,7 +57,7 @@ const server = createServer(async (req,res) => {
     if (name === 'report') return json(res,{path:home,total:292.2*GB,entries,disk,scan_status:'partial',generated_at:now});
     if (name === 'suggestions') return json(res,{suggestions,scan_status:'complete',generated_at:now});
     if (name === 'big') return json(res,{files:[{path:workspace+'/dataset.csv',size:1.8*GB}]});
-    if (name === 'audit') return json(res,{entries:[]});
+    if (name === 'audit') return json(res,{entries:[{ts:now,action:'trash',path:suggestions[0].path,size:suggestions[0].size,method:'finder',trash_path:home+'/.Trash/sample',ok:true}]});
     if (name === 'dsh') return json(res,{ok:true,sessions,workspaces,artifacts,assets,generated_at:now,tracking:{coverage:'active',selected_workspaces:1,watched_workspaces:1,last_scan_at:now}});
     if (name === 'assets/preview') return json(res,{ok:true,preview:{kind:'text',text:'# 项目报告\n\n这是一份用于验证布局与交互的示例文档。\n\n- 所属会话：项目报告与数据分析\n- 当前状态：已交付\n- 文件内容与保存版本分别展示',bytes:18420}});
     if (name === 'assets/settings') { if(req.method==='POST') Object.assign(settings,body); return json(res,{ok:true,settings}); }
@@ -69,7 +70,8 @@ const server = createServer(async (req,res) => {
       const items=body.items.map((item,index)=>({...item,id:index+1,impacts:suggestions.find(s=>s.path===item.path)?.impacts||[]}));
       const plan={plan_id:'example-plan',token:'example',items,total:items.reduce((sum,item)=>sum+item.size,0),expires_at:new Date(Date.now()+600000).toISOString(),association_status:'complete',skipped:[],manual:body.manual};plans.set(plan.plan_id,plan);return json(res,{ok:true,plan});
     }
-    if (name === 'clean') { const items=plans.get(body.plan_id)?.items.filter(item=>body.ids.includes(item.id))||[];return json(res,{ok:true,result:{trashed:items.map(item=>({...item,method:'finder'})),total:items.reduce((sum,item)=>sum+item.size,0),skipped:[]}}); }
+    if (name === 'clean') { const items=plans.get(body.plan_id)?.items.filter(item=>body.ids.includes(item.id))||[];return json(res,{ok:true,result:{trashed:items.map(item=>({...item,method:'finder',trash_path:home+'/.Trash/'+(item.path.split('/').pop())})),total:items.reduce((sum,item)=>sum+item.size,0),skipped:[]}}); }
+    if (name === 'trash/restore') return json(res,{ok:true,path:body.path,trash_path:body.trash_path});
     return json(res,{ok:true,scanned:5,partial:false,warnings:[]});
   } catch(error) { res.writeHead(500);res.end(JSON.stringify({ok:false,message:error.message})); }
 });

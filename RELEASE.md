@@ -246,3 +246,14 @@ git push origin main
 # 6) final audit
 npm run release:verify -- --final
 ```
+
+
+## 8. 流量与曝光清单
+
+发布不是终点；DSH 插件目前主要靠三条发现路径，发布时一起做：
+
+1. **npm 包页**：`keywords` 覆盖 `dsh-plugin`、`dsh`、`macos`、`disk-cleanup`、`disk-space`、`session-management`、`artifact-library`、`trash-undo`；README 首屏放 3 张示例数据截图和一句差异说明，用户 10 秒内能看懂“清理 + DSH 资产”不是普通清缓存。
+2. **GitHub**：仓库 topics 设 `dsh-plugin`、`dsh`、`macos`、`disk-cleanup`、`disk-space`、`session-management`；Release 标题写 `dsh-disk-ops 0.3.4 — disk cleanup + DSH workspaces`，正文放 npm 一行安装、三张截图链接、本版变更和废纸篓撤回说明。
+3. **社区目录/市场索引**：`market/index.json` 给 DSH Settings → Plugin Market 直接添加；`awesome-dsh-plugin` 是 dshmarket.com 和 DSH Discover 的数据源，PR 文件固定为 `data/plugins/aiml-kiki__dsh-disk-ops.yml`。更新 `tarball` 到当前版本，description 同时写“清理 + 工作区 + 产物库 + 撤回”。
+4. **检索验证**：用社区目录 `https://cdn.jsdelivr.net/npm/dsh-plugin-catalog/index.json` 搜索包名，确认真的被收录；当前检索 `dsh-disk-ops` 为 0 条，说明尚未进目录，这是比改 README 更大的曝光缺口。
+5. **发布后复测**：`npm view dsh-disk-ops version`、jsDelivr 市场索引、社区目录搜索三处都显示新版本，才算被发现；否则用户只能从 GitHub 或本地安装。

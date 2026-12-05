@@ -69,6 +69,14 @@ node scripts/publish.mjs           # 构建 + 29 个测试 + 打包 + 校验
 plugin_manager install_bundle target="$PWD/build/dsh-disk-ops-0.2.0.tgz"
 ```
 
+## 0.3.5 发布状态（2026-12-06）
+
+- **已发布到 npm**：`dsh-disk-ops@0.3.5`，`dist-tags.latest = 0.3.5`。
+- npm 包内 README 已修正为 0.3.5 安装入口。
+- GitHub Release：https://github.com/aiml-kiki/dsh-disk-ops/releases/tag/v0.3.5（附 `dsh-disk-ops-0.3.5.tgz`）。
+- 市场索引已更新到 0.3.5；标题改为“磁盘空间与 DSH 资产”，描述强调可撤回清理、工作区/会话/产物库。
+- GitHub topics：`dsh-plugin`、`dsh`、`macos`、`disk-cleanup`、`disk-space`、`session-management`、`artifact-library`。
+
 ## 0.3.4 发布状态（2026-12-05）
 
 - **已发布到 npm**：`dsh-disk-ops@0.3.4`，`dist-tags.latest = 0.3.4`。

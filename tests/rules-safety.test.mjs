@@ -51,6 +51,8 @@ test('protected paths refuse deletion', () => {
     () => assertDeletable(posix.join(home, 'Documents', 'notes')),
     (error) => error instanceof SafetyError && error.code === 'protected',
   );
+  assert.throws(() => assertDeletable(posix.join(home, 'Library')), /protected/);
+  assert.equal(isDeletable(posix.join(home, 'Library')), false);
   assert.throws(
     () => assertDeletable('/tmp/whatever'),
     (error) => error instanceof SafetyError && error.code === 'outside-roots',

@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Disk Space",
-    "description": "Inspect disk usage with a treemap and reclaim caches through a reviewed plan. macOS only."
+    "description": "Review macOS disk cleanup and manage DSH sessions, related files, previews and independent saved versions."
   }
 }

@@ -71,7 +71,10 @@ const entries = ['lib', 'bin', 'locale', 'icon.svg', 'screenshots.json', 'README
 for (const entry of entries) {
   await cp(join(root, entry), join(stage, entry), { recursive: true });
 }
-const publicDocs = ['home-0.2.png', 'dsh-0.2.png', 'artifacts-0.2.png'];
+const publicDocs = JSON.parse(await readFile(join(root, 'screenshots.json'), 'utf8')).map((path) => {
+  check(/^docs\/[a-z0-9.-]+\.png$/.test(path), 'invalid public screenshot path');
+  return path.slice('docs/'.length);
+});
 await mkdir(join(stage, 'docs'), { recursive: true });
 for (const name of publicDocs) {
   await cp(join(root, 'docs', name), join(stage, 'docs', name));

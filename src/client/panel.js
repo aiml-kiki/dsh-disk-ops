@@ -123,12 +123,28 @@ function categoryColor(category) {
 }
 
 var DIRECTORY_COLORS = [
-  '#4F6F8F', '#3F7A76', '#6B7A43', '#966147',
-  '#6B5B8C', '#4A7D8F', '#7E5A68', '#567A55',
+  '#335D91', '#246B80', '#555E9D', '#3E6798',
+  '#346E77', '#6B5890', '#526A87', '#2F7275',
 ];
 
-function directoryColor(index) {
-  return DIRECTORY_COLORS[Math.abs(index) % DIRECTORY_COLORS.length];
+function directoryColor(path) {
+  var hash = 0; String(path).split('').forEach(function (char) { hash = ((hash << 5) - hash + char.charCodeAt(0)) | 0; });
+  return DIRECTORY_COLORS[Math.abs(hash) % DIRECTORY_COLORS.length];
+}
+function uniqueSelection(items) {
+  var sorted = items.slice().sort(function (a,b) { return a.path.length-b.path.length; });
+  return sorted.filter(function (item,index) { return !sorted.slice(0,index).some(function (parent) { return parent.is_dir !== false && item.path.indexOf(parent.path + '/') === 0; }); });
+}
+function privateTree(node) {
+  if (Array.isArray(node)) return node.map(privateTree);
+  if (!node || !node.props || !React.cloneElement) return node;
+  var changes = {};
+  ['title','aria-label'].forEach(function (key) { if (node.props[key]) changes[key] = key === 'title' ? undefined : '已隐藏的项目'; });
+  if (node.type === 'input' && (node.props.type === 'search' || node.props.type === 'text')) { changes.value = ''; changes.readOnly = true; changes.placeholder = '隐私模式已隐藏输入'; }
+  var className = node.props.className || '';
+  var sensitive = /dsh-disk-(notice|error|pii|name|sug-name|sug-path|selected-name|selected-path|plan-path|audit-path|crumb|cell-name|tip-name|tip-path|map-tools|hero-note)/.test(className);
+  changes.children = sensitive ? '已隐藏' : privateTree(node.props.children);
+  return React.cloneElement(node, changes);
 }
 
 function jget(url) {
@@ -177,6 +193,22 @@ function groupBy(list, key) {
   return groups;
 }
 
+function aggregateMapEntries(entries) {
+  var total = entries.reduce(function(sum,item){return sum + item.size;},0);
+  var ordered = entries.slice().sort(function(a,b){return b.size-a.size;});
+  var small = ordered.filter(function(item,index){return index >= 24 || item.size < total * .005;});
+  if (small.length < 2) return ordered;
+  var smallPaths = {}; small.forEach(function(item){smallPaths[item.path]=true;});
+  return ordered.filter(function(item){return !smallPaths[item.path];}).concat([{
+    path:'__small_items__',name:'其他 '+small.length+' 项',size:small.reduce(function(sum,item){return sum+item.size;},0),
+    is_aggregate:true,is_dir:false,
+  }]);
+}
+
+function linkedPathCount(links, relation, state) {
+  return new Set(links.filter(function(link){return (!relation || link.relation===relation) && link.state===state;}).map(function(link){return link.path;})).size;
+}
+
 // ── shared shell ───────────────────────────────────────────────────────────
 
 function DiskPanel(props) {
@@ -189,7 +221,10 @@ function DiskPanel(props) {
   var statusState = React.useState(null);
   var status = statusState[0];
   var setStatus = statusState[1];
+  var appearanceState = React.useState('light'), appearance = appearanceState[0], setAppearance = appearanceState[1];
+  var rootRef = React.useRef(null);
   var uiWorkspace = props && props.uiWorkspace ? props.uiWorkspace : null;
+  function refreshCapacity() { jget('/disk-ops/status?t=' + Date.now()).then(setStatus).catch(function () {}); }
 
   React.useEffect(function () {
     var alive = true;
@@ -199,13 +234,34 @@ function DiskPanel(props) {
     return function () { alive = false; };
   }, []);
 
+  React.useEffect(function () {
+    var root = rootRef.current;
+    if (!root || typeof getComputedStyle !== 'function') return undefined;
+    function updateAppearance() {
+      var probe = document.createElement('span');
+      probe.style.cssText = 'position:absolute;visibility:hidden;pointer-events:none;color:var(--dsw-alias-label-primary,inherit)';
+      root.appendChild(probe);
+      var channels = getComputedStyle(probe).color.match(/[\d.]+/g) || [];
+      probe.remove();
+      var brightness = Number(channels[0])*.2126+Number(channels[1])*.7152+Number(channels[2])*.0722;
+      setAppearance(brightness > 150 ? 'dark' : 'light');
+    }
+    updateAppearance();
+    var observer = new MutationObserver(updateAppearance);
+    for(var parent=root.parentElement;parent;parent=parent.parentElement) observer.observe(parent,{attributes:true,attributeFilter:['class','style','data-theme','data-color-mode']});
+    var media = window.matchMedia('(prefers-color-scheme: dark)');
+    media.addEventListener('change',updateAppearance);
+    return function(){observer.disconnect();media.removeEventListener('change',updateAppearance);};
+  }, []);
+
   var disk = status && status.disk ? status.disk : null;
   var usedPercent = disk && disk.total > 0 ? (disk.used / disk.total) * 100 : 0;
 
-  return h('div', { className: 'dsh-disk-root' + (privacy ? ' dsh-disk-private' : '') },
+  return h('div', { ref: rootRef, 'data-appearance':appearance, className: 'dsh-disk-root' + (privacy ? ' dsh-disk-private' : '') },
     h('div', { className: 'dsh-disk-top' },
       h('div', { className: 'dsh-disk-top-copy' },
         h('div', { className: 'dsh-disk-title-row' },
+          h('span',{className:'dsh-disk-brandmark','aria-hidden':true},h(DiskIcon)),
           h('div', { className: 'dsh-disk-title' }, '磁盘空间'),
           disk !== null ? h('span', { className: 'dsh-disk-meta' },
             formatBytes(disk.used) + ' 已用 · ' + formatBytes(disk.free) + ' 可用 · 共 ' + formatBytes(disk.total)) : null,
@@ -215,36 +271,40 @@ function DiskPanel(props) {
             type: 'button',
             className: 'dsh-disk-tab' + (tab === 'space' ? ' on' : ''),
             onClick: function () { setTab('space'); },
-          }, '空间'),
+          }, '空间清理'),
           h('button', {
             type: 'button',
             className: 'dsh-disk-tab' + (tab === 'dsh' ? ' on' : ''),
             onClick: function () { setTab('dsh'); },
-          }, 'DSH 数据'),
+          }, 'DSH 会话与产物'),
         ),
       ),
       h('div', { className: 'dsh-disk-top-actions' },
-        tab === 'dsh'
-          ? h('button', {
+        h('button', {
               type: 'button',
               className: 'dsh-disk-soft',
               onClick: function () { setPrivacy(!privacy); },
-            }, privacy ? '隐私模式：开' : '隐私模式：关')
-          : null,
+            }, privacy ? '隐私模式：开' : '隐私模式：关'),
       ),
     ),
     h('div', { className: 'dsh-disk-capacity', title: '已用 ' + pct(disk ? disk.used : 0, disk ? disk.total : 0) },
       h('div', { className: 'dsh-disk-capacity-fill', style: { width: Math.min(100, usedPercent) + '%' } }),
     ),
-    tab === 'space'
-      ? h(SpaceView, { uiWorkspace: uiWorkspace })
-      : h(DshView, { uiWorkspace: uiWorkspace, privacy: privacy }),
+    h('div', { hidden: tab !== 'space' }, h(SpaceView, { uiWorkspace: uiWorkspace, privacy: privacy, active: tab === 'space', onClean: refreshCapacity })),
+    h('div', { hidden: tab !== 'dsh' }, h(DshView, { uiWorkspace: uiWorkspace, privacy: privacy, active: tab === 'dsh' })),
   );
 }
 
 // ── 空间 ───────────────────────────────────────────────────────────────────
 
-function SpaceView() {
+function SpaceView(props) {
+  var assetState = React.useState(null); var assetData = assetState[0]; var setAssetData = assetState[1];
+  var mapModeState = React.useState('map'); var mapMode = mapModeState[0]; var setMapMode = mapModeState[1];
+  React.useEffect(function () { if (props.active !== false) jget('/disk-ops/dsh').then(setAssetData).catch(function () { setAssetData(null); }); }, [props.active]);
+  function protectedArtifact(path) {
+    if (!assetData || !assetData.ok) return true;
+    return (assetData.artifacts || []).some(function (item) { return item.path === path || item.path.indexOf(path + '/') === 0; });
+  }
   var stackState = React.useState([]);
   var stack = stackState[0];
   var setStack = stackState[1];
@@ -273,9 +333,11 @@ function SpaceView() {
   var selectedState = React.useState({});
   var selected = selectedState[0];
   var setSelected = selectedState[1];
+  var omittedState = React.useState({}); var omitted = omittedState[0]; var setOmitted = omittedState[1];
   var planState = React.useState(null);
   var plan = planState[0];
   var setPlan = planState[1];
+  React.useEffect(function () { setOmitted({}); }, [plan && plan.plan_id]);
   var resultState = React.useState(null);
   var result = resultState[0];
   var setResult = resultState[1];
@@ -323,6 +385,7 @@ function SpaceView() {
 
   React.useEffect(function () {
     function onKey(event) {
+      if (props.active === false) return;
       if (event.key === 'Escape') {
         if (queryRef.current !== '') { setQuery(''); event.preventDefault(); return; }
         setStack(function (prev) { return prev.length === 0 ? prev : prev.slice(0, prev.length - 1); });
@@ -335,7 +398,7 @@ function SpaceView() {
     }
     window.addEventListener('keydown', onKey);
     return function () { window.removeEventListener('keydown', onKey); };
-  }, []);
+  }, [props.active]);
 
   React.useEffect(function () {
     var alive = true;
@@ -418,6 +481,7 @@ function SpaceView() {
 
   React.useEffect(function () {
     function onKeyDown(event) {
+      if (props.active === false) return;
       if (event.altKey && (event.key === 'ArrowUp' || event.key === 'Up')) {
         event.preventDefault();
         back();
@@ -425,13 +489,13 @@ function SpaceView() {
     }
     window.addEventListener('keydown', onKeyDown);
     return function () { window.removeEventListener('keydown', onKeyDown); };
-  }, [stack]);
+  }, [stack, props.active]);
 
   function refreshAll() {
     setRefreshing(true);
     setPlan(null);
-    setResult(null);
     setNotice('');
+    if (props.onClean) props.onClean();
     var base = current === null ? '' : 'path=' + encodeURIComponent(current) + '&';
     jget('/disk-ops/report?' + base + 'refresh=1&t=' + Date.now())
       .then(function (data) { setReport(data); })
@@ -486,14 +550,7 @@ function SpaceView() {
     }, 120);
   }
 
-  function onCellClick(entry) {
-    if (clickTimer.current !== null) clearTimeout(clickTimer.current);
-    clickTimer.current = setTimeout(function () { clickTimer.current = null; enter(entry); }, 220);
-  }
-  function onCellDouble(entry) {
-    if (clickTimer.current !== null) { clearTimeout(clickTimer.current); clickTimer.current = null; }
-    reveal(entry.path);
-  }
+  function onCellClick(entry) { if (entry.is_dir) enter(entry); else reveal(entry.path); }
 
   function selectionOf(item) {
     return {
@@ -542,13 +599,14 @@ function SpaceView() {
     setResult(null);
   }
 
-  function selectedItems() { return Object.keys(selected).map(function (key) { return selected[key]; }); }
+  function selectedItems() { return uniqueSelection(Object.keys(selected).map(function (key) { return selected[key]; })); }
 
   function selectSafe() {
-    var next = {};
+    if (!assetData || !assetData.ok) { setNotice('会话关联检查尚未完成，暂不自动全选；仍可手动选择并检查计划。'); return; }
+    var next = Object.assign({}, selected);
     scopeList.forEach(function (item) {
-      if (item.safety !== 'safe' || item.action !== 'trash' || item.deletable === false || item.size === null) return;
-      next[item.path] = { path: item.path, size: item.size, manual: false };
+      if (item.safety !== 'safe' || item.action !== 'trash' || item.deletable === false || item.size === null || protectedArtifact(item.path)) return;
+      next[item.path] = selectionOf(item);
     });
     setSelected(next);
     setPlan(null);
@@ -600,7 +658,7 @@ function SpaceView() {
     jpost('/disk-ops/clean', {
       plan_id: plan.plan_id,
       token: plan.token,
-      ids: plan.items.map(function (item) { return item.id; }),
+      ids: plan.items.filter(function (item) { return !omitted[item.id]; }).map(function (item) { return item.id; }),
     })
       .then(function (data) {
         if (data && data.ok) {
@@ -723,28 +781,30 @@ function SpaceView() {
 
   var treemap = null;
   if (report !== null && report.scan_status !== 'restricted') {
-    var rects = layoutTreemap(sized.map(function (entry) { return { key: entry.path, value: entry.size }; }),
+    var mapEntries = aggregateMapEntries(sized);
+    var rects = layoutTreemap(mapEntries.map(function (entry) { return { key: entry.path, value: entry.size }; }),
       { x: 0, y: 0, w: 1000, h: 440 });
     var byPath = {};
-    entries.forEach(function (entry) { byPath[entry.path] = entry; });
+    mapEntries.forEach(function (entry) { byPath[entry.path] = entry; });
     treemap = h('svg', {
       className: 'dsh-disk-map',
       viewBox: '0 0 1000 440',
       preserveAspectRatio: 'none',
-      role: 'img',
+      role: 'group',
       'aria-label': '磁盘占用树图',
     }, rects.map(function (rect, index) {
       var entry = byPath[rect.key] || { name: rect.key, is_dir: true, size: rect.value, path: rect.key };
       var share = total > 0 ? (entry.size / total) * 100 : 0;
       var rule = ruleByPath[entry.path];
-      var color = rule && rule.category && rule.category !== '项目' ? categoryColor(rule.category) : directoryColor(index);
+      var color = directoryColor(entry.path);
       var underReclaim = reclaimUnder(entry.path);
       var ownsReclaim = underReclaim.count > 0;
       return h('g', {
         key: rect.key,
         className: 'dsh-disk-cell' + (entry.path === highlight || entry.path === located || entry.path === ownerCellPath(highlight) || entry.path === ownerCellPath(located) ? ' hot' : ''),
-        onClick: function () { onCellClick(entry); },
-        onDoubleClick: function () { onCellDouble(entry); },
+        onClick: function () { if(entry.is_aggregate){setMapMode('list');setTip(null);}else onCellClick(entry); },
+        tabIndex: 0, role: 'button', 'aria-label': entry.name + ' ' + formatBytes(entry.size),
+        onKeyDown: function (event) { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); if(entry.is_aggregate)setMapMode('list');else onCellClick(entry); } },
         onMouseEnter: function () { setHighlight(entry.path); },
         onMouseMove: function (event) { setTip({ x: event.clientX, y: event.clientY, entry: entry, share: share, rule: rule, reclaim: underReclaim }); },
         onMouseLeave: function () { setTip(null); },
@@ -781,7 +841,7 @@ function SpaceView() {
 
   var hero = h('div', { className: 'dsh-disk-hero' },
     h('div', { className: 'dsh-disk-hero-copy' },
-      h('div', { className: 'dsh-disk-kicker' }, '可安全释放 · ' + scopeLabel),
+      h('div', { className: 'dsh-disk-kicker' }, '建议检查 · ' + scopeLabel),
       h('div', { className: 'dsh-disk-hero-num' }, suggestions === null ? '—' : formatBytes(scopeStats.safeSum)),
       h('div', { className: 'dsh-disk-hero-sub' },
         suggestions === null ? '正在匹配清理规则…'
@@ -794,8 +854,11 @@ function SpaceView() {
                 : '当前范围没有命中清理规则的可回收项；可以先看看大文件或手动选择。')),
       h('div', { className: 'dsh-disk-hero-note' },
         (sugScope === 'all' ? '全部建议' : current === null ? '家目录范围' : '当前：' + truncatePath(current, 44)) +
-        ' · 不会动 Projects、Documents 与个人文件。'),
+        ' · 移入废纸篓后，清空废纸篓才可能释放空间。'),
     ),
+    h('div',{className:'dsh-disk-hero-metrics'},
+      h('div',{className:'dsh-disk-hero-metric'},h('span',{},'磁盘可用'),h('strong',{},disk ? formatBytes(disk.free) : '—')),
+      h('div',{className:'dsh-disk-hero-metric'},h('span',{},'已选待处理'),h('strong',{},formatBytes(selectedTotal)),h('span',{},selectedList.length+' 项'))),
     h('div', { className: 'dsh-disk-hero-actions' },
       h('button', {
         type: 'button', className: 'dsh-disk-soft',
@@ -812,19 +875,18 @@ function SpaceView() {
   var mapLegend = [
     h('span', { className: 'dsh-disk-legend-item', key: 'directory' },
       h('i', { className: 'dsh-disk-swatch multi' }), '目录 / 项目'),
-  ].concat(['应用缓存', '日志', '开发工具'].map(function (category) {
-    return h('span', { className: 'dsh-disk-legend-item', key: category },
-      h('i', { className: 'dsh-disk-swatch', style: { background: categoryColor(category) } }), category);
-  }));
+  ];
 
   var mapName = current === null ? '家目录' : (current.split('/').filter(Boolean).pop() || '家目录');
   var mapCard = h('div', { className: 'dsh-disk-card dsh-disk-map-card' },
     h('div', { className: 'dsh-disk-card-head' },
       h('div', null,
-        h('div', { className: 'dsh-disk-card-title', title: current || undefined }, '空间地图 · ' + mapName),
-        h('div', { className: 'dsh-disk-card-sub' }, '面积 = 占用 · 颜色 = 类别 / 目录 · 绿点 = 可清理'),
+        h('div', { className: 'dsh-disk-card-title dsh-disk-pii', title: current || undefined }, '空间地图 · ' + mapName),
+        h('div', { className: 'dsh-disk-card-sub' }, '面积 = 当前层占用 · 颜色区分目录 · 绿点 = 含清理建议'),
       ),
       h('div', { className: 'dsh-disk-map-tools' },
+        h('button', { type: 'button', className: 'dsh-disk-ghost small', onClick: function () { setMapMode(mapMode === 'map' ? 'list' : 'map'); } }, mapMode === 'map' ? '按大小列表' : '空间地图'),
+        current !== null ? h('button', { type:'button', className:'dsh-disk-ghost small', onClick:function () { reveal(current); } }, '在 Finder 显示') : null,
         stack.length > 0 ? h('button', {
           type: 'button', className: 'dsh-disk-soft small', title: '返回上一级（Alt+↑）',
           onClick: back,
@@ -844,7 +906,7 @@ function SpaceView() {
               h('div', { className: 'dsh-disk-restricted-title' }, '受 macOS 隐私保护'),
               h('div', { className: 'dsh-disk-restricted-sub' }, '这是其他 App 的数据目录，系统不授予读取权限；体积已计入上一层，但无法展开明细。'),
             )
-          : treemap,
+          : mapMode === 'map' ? treemap : h('div', { className:'dsh-disk-ranked' }, sized.map(function (entry) { return h('button', { key:entry.path,type:'button',className:'dsh-disk-ranked-row',onClick:function () { onCellClick(entry); } },h('span', {className:'dsh-disk-name'}, entry.name),h('span',{},formatBytes(entry.size))); })),
       report !== null && report.scan_status !== 'restricted' && sized.length === 0
         ? h('div', { className: 'dsh-disk-empty dsh-disk-map-empty' }, '这一层没有可测量的大小（权限或空目录）')
         : null,
@@ -1060,8 +1122,9 @@ function SpaceView() {
 
   var planCard = plan !== null
     ? h('div', { className: 'dsh-disk-plan' + (plan.manual ? ' manual' : '') },
-        h('div', { className: 'dsh-disk-plan-title' }, (plan.manual ? '手动删除 ' : '将清理 ') + plan.items.length + ' 项 · ' + formatBytes(plan.total)),
-        plan.manual && plan.items[0] ? h('div', { className: 'dsh-disk-plan-path' }, '首个：' + truncatePath(plan.items[0].path, 52) + (plan.items.length > 1 ? ' 等 ' + plan.items.length + ' 项' : '')) : null,
+        h('div', { className: 'dsh-disk-plan-title' }, '检查清理计划 · ' + plan.items.filter(function(item){return !omitted[item.id];}).length + ' 项 · ' + formatBytes(plan.items.filter(function(item){return !omitted[item.id];}).reduce(function(sum,item){return sum+(item.size||0);},0))),
+        h('div', { className: 'dsh-disk-plan-items' }, plan.items.map(function (item) { return h('div', {key:item.path,className:'dsh-disk-plan-item'},h('label',{},h('input',{type:'checkbox',checked:!omitted[item.id],'aria-label':'处理 '+item.path,onChange:function(){setOmitted(toggleInSet(omitted,item.id));}}),'移入废纸篓'),h('div',{className:'dsh-disk-plan-path'}, item.path),h('span',{},formatBytes(item.size)), item.category ? h('span',{},item.category) : null, item.impacts && item.impacts.length ? h('div',{className:'dsh-disk-art-warn'},'涉及 '+item.impacts.length+' 条会话关联；处理后链接可能失效。',item.impacts.map(function(impact,index){return h('div',{key:index,className:'dsh-disk-plan-path'},impact.path+' · '+impact.session_id+' · '+impact.relation);})) : plan.association_status !== 'complete' ? h('div',{className:'dsh-disk-art-warn'},'关联检查未完成；请确认此路径是否含重要交付物。') : null); })),
+        plan.skipped && plan.skipped.length ? h('div',{className:'dsh-disk-notice'},plan.skipped.map(function(item){return h('div',{key:item.path},h('span',{className:'dsh-disk-plan-path'},item.path),'：'+item.reason);})) : null,
         h('div', { className: 'dsh-disk-plan-sub' },
           plan.manual
             ? (plan.items.length > 1
@@ -1069,7 +1132,7 @@ function SpaceView() {
                 : '这是规则外的单点删除；移入废纸篓后可在 Finder 中放回。')
             : '移入废纸篓，可在 Finder 中放回；计划 10 分钟内有效。'),
         h('div', { className: 'dsh-disk-plan-actions' },
-          h('button', { type: 'button', className: 'dsh-disk-primary', disabled: busy !== '', onClick: confirmPlan },
+          h('button', { type: 'button', className: 'dsh-disk-primary', disabled: busy !== '' || !plan.items.some(function(item){return !omitted[item.id];}), onClick: confirmPlan },
             busy === 'clean' ? '删除中…' : '确认移入废纸篓'),
           h('button', { type: 'button', className: 'dsh-disk-ghost', onClick: function () { setPlan(null); } }, '取消'),
         ),
@@ -1080,6 +1143,9 @@ function SpaceView() {
     ? h('div', { className: 'dsh-disk-result' },
         '已移入废纸篓 ' + (result.trashed ? result.trashed.length : 0) + ' 项 · ' + formatBytes(result.total || 0) +
         (result.skipped && result.skipped.length > 0 ? '，跳过 ' + result.skipped.length + ' 项' : ''),
+        h('div',{},'移入废纸篓不等于空间已释放。请在 Finder 废纸篓中检查；是否支持“放回原处”取决于实际移入方式。'),
+        (result.skipped || []).map(function(item) { return h('div',{key:item.path},h('span',{className:'dsh-disk-plan-path'},item.path),'：'+item.reason); }),
+        result.skipped && result.skipped.length ? h('button',{type:'button',className:'dsh-disk-ghost',onClick:function(){var next={};Object.keys(selected).forEach(function(key){next[key]=selected[key];});result.skipped.forEach(function(item){next[item.path]={path:item.path,name:baseName(item.path),manual:true,size:0};});setSelected(next);setPlan(null);setNotice('已加入跳过项，请重新检查计划；文件会重新校验。');}},'重新检查跳过项') : null,
       )
     : null;
 
@@ -1096,7 +1162,7 @@ function SpaceView() {
           type: 'button', className: 'dsh-disk-primary',
           disabled: selectedList.length === 0 || busy !== '',
           onClick: startPlan,
-        }, busy === 'plan' ? '生成计划…' : (anyManual ? '生成删除计划' : '生成计划')),
+        }, busy === 'plan' ? '生成计划…' : (anyManual ? '检查手动清理计划' : '检查清理计划')),
       )
     : null;
 
@@ -1168,7 +1234,7 @@ function SpaceView() {
     auditCard,
   );
 
-  var tipNode = tip !== null
+  var tipNode = tip !== null && !props.privacy
     ? h('div', {
         className: 'dsh-disk-tip',
         style: {
@@ -1181,11 +1247,11 @@ function SpaceView() {
         tip.rule ? h('div', { className: 'dsh-disk-tip-rule' }, '可清理 · ' + (SAFETY_LABEL[tip.rule.safety] || tip.rule.safety) + ' · ' + formatBytes(tip.rule.size)) : null,
         tip.reclaim && tip.reclaim.count > 0 ? h('div', { className: 'dsh-disk-tip-rule' }, '此目录下可清理 ' + tip.reclaim.count + ' 项 · ' + formatBytes(tip.reclaim.bytes)) : null,
         h('div', { className: 'dsh-disk-tip-path' }, tip.entry.path),
-        h('div', { className: 'dsh-disk-tip-hint' }, tip.entry.restricted ? '受 macOS 隐私保护，不可展开' : (tip.entry.is_dir ? '单击下钻 · 双击在 Finder 中显示' : '双击在 Finder 中显示')),
+        h('div', { className: 'dsh-disk-tip-hint' }, tip.entry.is_aggregate ? '点击按大小列表查看全部项目' : tip.entry.restricted ? '受 macOS 隐私保护，不可展开' : (tip.entry.is_dir ? '单击下钻 · 使用 Finder 按钮定位' : '单击在 Finder 中显示')),
       )
     : null;
 
-  return h('div', { className: 'dsh-disk-space' },
+  var spaceNode = h('div', { className: 'dsh-disk-space' },
     hero,
     h('div', { className: 'dsh-disk-layout' },
       h('div', { className: 'dsh-disk-left' }, mapCard, tableCard),
@@ -1195,410 +1261,190 @@ function SpaceView() {
     h('div', { className: 'dsh-disk-foot' }, '体积按实际占用块计；父子目录不重复累加；缓存优先、后台刷新。'),
     tipNode,
   );
+  return props.privacy ? privateTree(spaceNode) : spaceNode;
 }
 
 // ── DSH 数据 ───────────────────────────────────────────────────────────────
 
 function DshView(props) {
-  var dataState = React.useState(null);
-  var data = dataState[0];
-  var setData = dataState[1];
-  var loadingState = React.useState(true);
-  var loading = loadingState[0];
-  var setLoading = loadingState[1];
-  var errorState = React.useState('');
-  var error = errorState[0];
-  var setError = errorState[1];
-  var noticeState = React.useState('');
-  var notice = noticeState[0];
-  var setNotice = noticeState[1];
-  var busyState = React.useState('');
-  var busy = busyState[0];
-  var setBusy = busyState[1];
-  var subState = React.useState('workspace');
-  var sub = subState[0];
-  var setSub = subState[1];
-  var wsIdState = React.useState('');
-  var wsId = wsIdState[0];
-  var setWsId = wsIdState[1];
-  var artPathState = React.useState('');
-  var artPath = artPathState[0];
-  var setArtPath = artPathState[1];
-  var queryState = React.useState('');
-  var query = queryState[0];
-  var setQuery = queryState[1];
-  var typeState = React.useState('all');
-  var typeFilter = typeState[0];
-  var setTypeFilter = typeState[1];
-  var sensitiveState = React.useState(false);
-  var onlySensitive = sensitiveState[0];
-  var setOnlySensitive = sensitiveState[1];
-  var missingState = React.useState(false);
-  var onlyMissing = missingState[0];
-  var setOnlyMissing = missingState[1];
-  var dupState = React.useState(false);
-  var onlyDup = dupState[0];
-  var setOnlyDup = dupState[1];
-
-  function loadDsh(refresh) {
-    setLoading(true);
-    setError('');
-    jget('/disk-ops/dsh' + (refresh ? '?refresh=1&t=' : '?t=') + Date.now())
-      .then(function (result) {
-        if (!result || result.ok === false) {
-          setData(result);
-          setError((result && result.message) || 'DSH 数据服务不可用');
-          setLoading(false);
-          return;
-        }
-        setData(result);
-        setLoading(false);
-        if (!refresh && result.stale === true) loadDsh(true);
-      })
-      .catch(function (problem) {
-        setError(String(problem.message || problem));
-        setLoading(false);
+  var ds = React.useState(null), data = ds[0], setData = ds[1];
+  var ls = React.useState(false), loading = ls[0], setLoading = ls[1];
+  var ns = React.useState(''), notice = ns[0], setNotice = ns[1];
+  var bs = React.useState(''), busy = bs[0], setBusy = bs[1];
+  var ws = React.useState(''), wsId = ws[0], setWsId = ws[1];
+  var ss = React.useState(''), sessionId = ss[0], setSessionId = ss[1];
+  var qs = React.useState(''), query = qs[0], setQuery = qs[1];
+  var fs = React.useState('active'), filter = fs[0], setFilter = fs[1];
+  var ts = React.useState('delivery'), detailTab = ts[0], setDetailTab = ts[1];
+  var vs = React.useState('sessions'), view = vs[0], setView = vs[1];
+  var ps = React.useState(''), previewPath = ps[0], setPreviewPath = ps[1];
+  var pv = React.useState(null), preview = pv[0], setPreview = pv[1];
+  var is = React.useState(false), showIgnored = is[0], setShowIgnored = is[1];
+  var cs = React.useState({}), checked = cs[0], setChecked = cs[1];
+  var mt = React.useState(''), manualPath = mt[0], setManualPath = mt[1];
+  var tg = React.useState(''), tagInput = tg[0], setTagInput = tg[1];
+  var ty = React.useState('all'), type = ty[0], setType = ty[1];
+  var fl = React.useState(false), favorites = fl[0], setFavorites = fl[1];
+  var st = React.useState(false), showSettings = st[0], setShowSettings = st[1];
+  var budgets = React.useState({file:'50',total:'500'}), budget = budgets[0], setBudget = budgets[1];
+  var er = React.useState(''), extraRootsText = er[0], setExtraRootsText = er[1];
+  var hd = React.useState('30'), historyDays = hd[0], setHistoryDays = hd[1];
+  var requestRef = React.useRef(0);
+  function p(value) { return props.privacy ? '已隐藏' : value; }
+  function load(refresh) {
+    var request = ++requestRef.current; setLoading(true);
+    return jget('/disk-ops/dsh' + (refresh ? '?refresh=1&t=' : '?t=') + Date.now()).then(function (value) {
+      if (request !== requestRef.current) return;
+      if (!value || value.ok === false) throw new Error(value && value.message || 'DSH 会话服务不可用');
+      setData(value); setNotice('');
+      if (value.stale === true && !refresh) return load(true);
+    }).catch(function (error) { if (request === requestRef.current) setNotice(error.message); }).finally(function () { if (request === requestRef.current) setLoading(false); });
+  }
+  React.useEffect(function () { if (props.active) load(false); }, [props.active]);
+  React.useEffect(function () {
+    if (!props.active) return undefined;
+    var timer = setInterval(function () { load(false); }, 15000);
+    return function () { clearInterval(timer); };
+  }, [props.active]);
+  var assets = data && data.assets || {};
+  var settings = assets.settings || {};
+  React.useEffect(function () { setBudget({file:String((settings.max_file_bytes||50000000)/1000000),total:String((settings.max_total_bytes||500000000)/1000000)}); setHistoryDays(String(settings.history_days||30)); setExtraRootsText((settings.extra_roots||[]).join('\n')); }, [settings.max_file_bytes,settings.max_total_bytes,settings.history_days,JSON.stringify(settings.extra_roots||[])]);
+  var sessions = data && data.sessions || [];
+  var workspaces = data && data.workspaces || [];
+  var artifacts = data && data.artifacts || [];
+  var links = assets.links || [];
+  var versions = assets.versions || [];
+  var metadata = assets.session_meta || {};
+  function meta(session) { return metadata[session.id] || session; }
+  function action(path, body, key) {
+    setBusy(key || path); setNotice('');
+    return jpost(path,body).then(function (value) {
+      if (value && value.ok === false) throw new Error(value.message || value.error || '操作失败');
+      return load(true).then(function () {
+        if (value && typeof value.scanned === 'number') setNotice('已检查 '+value.scanned+' 项'+(value.partial?'；仅完成部分补查':'；补查完成')+(value.warnings&&value.warnings.length?'：'+value.warnings.join('；'):''));
+        return true;
       });
+    }).catch(function (error) { setNotice(error.message || String(error)); return false; }).finally(function () { setBusy(''); });
   }
-
-  React.useEffect(function () { loadDsh(false); }, []);
-
-  var workspaces = data && Array.isArray(data.workspaces) ? data.workspaces : [];
-  var artifacts = data && Array.isArray(data.artifacts) ? data.artifacts : [];
-  var summary = data && data.summary ? data.summary : {};
-  var sessions = data && Array.isArray(data.sessions) ? data.sessions : [];
-
-  React.useEffect(function () {
-    if (workspaces.length > 0 && !workspaces.some(function (item) { return item.id === wsId; })) setWsId(workspaces[0].id);
-  }, [data]);
-
-  var workspace = workspaces.filter(function (item) { return item.id === wsId; })[0] || workspaces[0] || null;
-  var filteredArtifacts = artifacts.filter(function (artifact) {
-    if (typeFilter !== 'all' && artifact.type !== typeFilter) return false;
-    if (onlySensitive && artifact.sensitive !== true) return false;
-    if (onlyMissing && artifact.exists === true) return false;
-    if (onlyDup && artifact.session_count < 2) return false;
-    if (query.trim() === '') return true;
-    var haystack = (artifact.name + ' ' + artifact.path + ' ' + (artifact.workspace_title || '')).toLowerCase();
-    return haystack.indexOf(query.trim().toLowerCase()) !== -1;
+  function openSession(id) { if (props.uiWorkspace && typeof props.uiWorkspace.openSession === 'function') props.uiWorkspace.openSession(id); else setNotice('宿主未提供会话导航，请从 DSH 历史会话打开。'); }
+  function sessionAction(session, name) { return action('/disk-ops/dsh/session',{action:name,session_id:session.id},session.id); }
+  function reveal(path) { jpost('/disk-ops/reveal',{path:path}).catch(function (error) { setNotice(error.message); }); }
+  function flag(path,value) { return action('/disk-ops/dsh/flag',{path:path,flag:value},path); }
+  function sessionMeta(id,patch) { return action('/disk-ops/assets/session-meta',Object.assign({session_id:id},patch),id); }
+  function displayLinks(id,includeRejected) { return links.filter(function (link) { return link.session_id === id && (includeRejected || link.state !== 'rejected'); }); }
+  var sortedSessions = sessions.filter(function (session) {
+    if (wsId && session.workspace_id !== wsId) return false;
+    if (filter === 'active' && session.archived || filter === 'archived' && !session.archived) return false;
+    if (favorites && !meta(session).favorite) return false;
+    var haystack = [session.title,session.workspace_title,(meta(session).tags || []).join(' ')].join(' ').toLowerCase();
+    return !query.trim() || haystack.indexOf(query.trim().toLowerCase()) !== -1;
+  }).sort(function (a,b) { return Number(!!b.pinned)-Number(!!a.pinned) || String(b.last_activity_at || b.created_at || '').localeCompare(String(a.last_activity_at || a.created_at || '')); });
+  var session = sortedSessions.filter(function (item) { return item.id === sessionId; })[0] || sortedSessions[0] || null;
+  React.useEffect(function () { ++previewSequence.current; setPreviewPath(''); setPreview(null); }, [session && session.id,view,wsId,query,filter]);
+  var related = session ? displayLinks(session.id,true) : [];
+  var paths = {};
+  related.forEach(function (link) {
+    if (detailTab === 'rejected' ? link.state !== 'rejected' : detailTab === 'pending' ? link.state !== 'pending' : link.state !== 'confirmed') return;
+    if (detailTab === 'delivery' && link.relation !== 'delivery' || detailTab === 'files' && link.relation === 'delivery') return;
+    if (!paths[link.path]) paths[link.path] = {path:link.path,links:[]};
+    paths[link.path].links.push(link);
   });
-  React.useEffect(function () {
-    if (filteredArtifacts.length > 0 && !filteredArtifacts.some(function (item) { return item.path === artPath; })) {
-      setArtPath(filteredArtifacts[0].path);
-    }
-  }, [data, query, typeFilter, onlySensitive, onlyMissing, onlyDup]);
-  var artifact = filteredArtifacts.filter(function (item) { return item.path === artPath; })[0] || filteredArtifacts[0] || null;
-
-  function act(action, id) {
-    var key = action + ':' + id;
-    setBusy(key);
-    setNotice('');
-    jpost('/disk-ops/dsh/session', { action: action, session_id: id })
-      .then(function (result) {
-        if (result && result.ok) { setNotice(''); loadDsh(true); }
-        else setNotice((result && result.message) || '会话操作失败');
-      })
-      .catch(function (problem) { setNotice(problem.message || String(problem)); })
-      .finally(function () { setBusy(''); });
-  }
-
-  function openSession(id) {
-    var service = props && props.uiWorkspace ? props.uiWorkspace : null;
-    if (service && typeof service.openSession === 'function') service.openSession(id);
-    else setNotice('无法打开原会话：DSH 会话导航服务不可用。');
-  }
-
-  function reveal(path) {
-    jpost('/disk-ops/reveal', { path: path })
-      .catch(function (problem) { setNotice('定位失败：' + problem.message); });
-  }
-
-  function flag(path, value) {
-    setBusy('flag:' + path);
-    jpost('/disk-ops/dsh/flag', { path: path, flag: value })
-      .then(function (result) {
-        if (result && result.ok) loadDsh(true);
-        else setNotice((result && result.message) || '标记失败');
-      })
-      .catch(function (problem) { setNotice(problem.message || String(problem)); })
-      .finally(function () { setBusy(''); });
-  }
-
-  var summaryCards = [
-    { label: '历史会话', num: summary.sessions ? String(summary.sessions.count) : '—', sub: formatBytes(summary.sessions ? summary.sessions.bytes : null) + ' · ' + workspaces.length + ' 个工作区' },
-    { label: '唯一产物', num: summary.artifacts ? String(summary.artifacts.count) : '—', sub: (summary.artifacts ? summary.artifacts.deliveries : 0) + ' 次显式交付' },
-    { label: '附件', num: formatBytes(summary.attachments ? summary.attachments.bytes : null), sub: '无 list/delete API' },
-    { label: '缓存（可清理）', num: formatBytes(summary.cache ? summary.cache.bytes : null), sub: '退出 DSH 后清理', warning: true },
-  ];
-
-  var strip = h('div', { className: 'dsh-disk-summary-strip' }, summaryCards.map(function (card) {
-    return h('div', { className: 'dsh-disk-sum-card' + (card.warning ? ' warn' : ''), key: card.label },
-      h('div', { className: 'dsh-disk-sum-label' }, card.label),
-      h('div', { className: 'dsh-disk-sum-num' }, card.num),
-      h('div', { className: 'dsh-disk-sum-sub' }, card.sub),
-    );
-  }));
-
-  var totalLine = h('div', { className: 'dsh-disk-total-line' },
-    'DSH 总占用 ', h('b', {}, formatBytes(summary.total_bytes)), ' · 会话 ', formatBytes(summary.sessions ? summary.sessions.bytes : null),
-    ' · 附件 ', formatBytes(summary.attachments ? summary.attachments.bytes : null),
-    ' · 缓存 ', formatBytes(summary.cache ? summary.cache.bytes : null),
-    ' · 插件依赖 ', formatBytes(summary.plugins ? summary.plugins.bytes : null), '（在用，不清理）',
-  );
-
-  var infoBar = h('div', { className: 'dsh-disk-info-bar' },
-    h('b', {}, '会话没有删除 API。'), '归档只从列表收起，', h('b', {}, '不释放磁盘'), '；' + formatBytes(summary.sessions ? summary.sessions.bytes : null) + ' 日志仍在。',
-    h('span', { className: 'dsh-disk-tag muted' }, '只组织 · 不删除'),
-  );
-
-  var workspaceRows = workspaces.map(function (item) {
-    var selected = workspace && item.id === workspace.id;
-    return h('button', {
-      key: item.id, type: 'button',
-      className: 'dsh-disk-ws-row' + (selected ? ' on' : ''),
-      onClick: function () { setWsId(item.id); },
-    },
-      h('span', { className: 'dsh-disk-ws-ico' }, '▸'),
-      h('div', { className: 'dsh-disk-ws-main' },
-        h('div', { className: 'dsh-disk-ws-name dsh-disk-pii' }, item.title || baseName(item.path)),
-        h('div', { className: 'dsh-disk-ws-path dsh-disk-pii' }, truncatePath(item.path, 44)),
-        h('div', { className: 'dsh-disk-ws-meta' },
-          h('span', {}, item.session_count + ' 会话'),
-          h('span', {}, item.artifact_count + ' 产物'),
-          h('span', {}, shortDate(item.last_session_at)),
-        ),
-      ),
-      h('span', { className: 'dsh-disk-ws-size' }, item.bytes === null ? '—' : formatBytes(item.bytes)),
-      item.status === 'missing-dir' ? h('span', { className: 'dsh-disk-tag danger' }, '目录缺失') : null,
-    );
+  var artByPath = {}; artifacts.forEach(function (item) { artByPath[item.path] = item; });
+  var library = artifacts.filter(function (item) {
+    return (!wsId || item.workspace_id === wsId) && (showIgnored || item.flag !== 'ignore') &&
+      (type === 'all' || type === 'missing' && item.exists === false || type === 'keep' && item.flag === 'keep' || type === 'shared' && item.session_count > 1 || item.type === type) &&
+      (!query.trim() || [item.name,item.path,item.workspace_title].join(' ').toLowerCase().indexOf(query.trim().toLowerCase()) !== -1);
   });
-
-  var sessionRows = workspace && Array.isArray(workspace.sessions) ? workspace.sessions : [];
-  var sessionList = sessionRows.length === 0
-    ? h('div', { className: 'dsh-disk-empty' }, '这个工作区没有关联会话。')
-    : h('div', { className: 'dsh-disk-session-list' }, sessionRows.map(function (session) {
-        var isBusy = busy === 'archive:' + session.id || busy === 'unarchive:' + session.id || busy === 'pin:' + session.id || busy === 'unpin:' + session.id;
-        var archiveLabel = session.archived ? '取消归档' : '归档';
-        var pinLabel = session.pinned ? '取消固定' : '固定';
-        return h('div', { className: 'dsh-disk-session-row', key: session.id },
-          h('div', { className: 'dsh-disk-session-main' },
-            h('div', { className: 'dsh-disk-session-title dsh-disk-pii' }, session.title || '未命名会话'),
-            h('div', { className: 'dsh-disk-session-sub' },
-              h('span', {}, shortDateTime(session.created_at)),
-              h('span', {}, formatBytes(session.size_bytes)),
-              h('span', {}, (session.event_count || 0) + ' 事件'),
-              session.live ? h('span', { className: 'dsh-disk-tag caution' }, '运行中') : null,
-              session.archived ? h('span', { className: 'dsh-disk-tag muted' }, '已归档') : null,
-              session.pinned ? h('span', { className: 'dsh-disk-tag accent' }, '已固定') : null,
-            ),
-          ),
-          h('div', { className: 'dsh-disk-session-actions' },
-            h('button', { type: 'button', className: 'dsh-disk-soft small', onClick: function () { openSession(session.id); } }, '打开'),
-            h('button', {
-              type: 'button', className: 'dsh-disk-ghost small', disabled: isBusy || (session.live && !session.archived),
-              onClick: function () { act(session.archived ? 'unarchive' : 'archive', session.id); },
-            }, isBusy ? '…' : archiveLabel),
-            h('button', {
-              type: 'button', className: 'dsh-disk-ghost small', disabled: isBusy || (session.archived && !session.pinned),
-              onClick: function () { act(session.pinned ? 'unpin' : 'pin', session.id); },
-            }, isBusy ? '…' : pinLabel),
-          ),
-        );
-      }));
-
-  var wsArtifacts = workspace && Array.isArray(workspace.artifacts) ? workspace.artifacts.slice(0, 4) : [];
-  var workspaceDetail = workspace === null
-    ? h('div', { className: 'dsh-disk-card dsh-disk-empty' }, '选择左侧工作区查看详情。')
-    : h('div', { className: 'dsh-disk-card dsh-disk-detail' },
-        h('div', { className: 'dsh-disk-detail-head' },
-          h('div', null,
-            h('div', { className: 'dsh-disk-detail-title dsh-disk-pii' }, workspace.title || baseName(workspace.path)),
-            h('div', { className: 'dsh-disk-detail-path dsh-disk-pii' }, workspace.path),
-          ),
-          h('div', { className: 'dsh-disk-detail-actions' },
-            h('button', { type: 'button', className: 'dsh-disk-soft small', disabled: !workspace.path, onClick: function () { reveal(workspace.path); } }, '在 Finder 显示'),
-            h('button', { type: 'button', className: 'dsh-disk-ghost small', onClick: function () { setSub('artifacts'); } }, '产物库'),
-          ),
-        ),
-        h('div', { className: 'dsh-disk-detail-stats' },
-          h('span', {}, h('b', {}, workspace.bytes === null ? '—' : formatBytes(workspace.bytes)), ' 磁盘'),
-          h('span', {}, h('b', {}, String(workspace.session_count)), ' 会话'),
-          h('span', {}, h('b', {}, formatBytes(workspace.session_bytes)), ' 会话日志'),
-          h('span', {}, h('b', {}, String(workspace.artifact_count)), ' 产物'),
-          h('span', {}, h('b', {}, formatBytes(workspace.artifact_bytes)), ' 产物文件'),
-          h('span', {}, h('b', {}, shortDate(workspace.last_session_at)), ' 最近会话'),
-        ),
-        h('div', { className: 'dsh-disk-detail-subhead' }, '会话'),
-        sessionList,
-        wsArtifacts.length > 0 ? h('div', { className: 'dsh-disk-detail-subhead' }, '最近产物') : null,
-        wsArtifacts.map(function (item) {
-          return h('button', {
-            key: item.path, type: 'button', className: 'dsh-disk-art-mini',
-            onClick: function () { setSub('artifacts'); setArtPath(item.path); },
-          },
-            h('span', { className: 'dsh-disk-pii' }, item.name),
-            h('span', {}, item.type + ' · ' + formatBytes(item.bytes)),
-          );
-        }),
-        h('div', { className: 'dsh-disk-detail-note' }, '归档只从列表收起，不释放磁盘；产物是 workspace 文件引用，P0 只读。'),
+  var selectedPaths = view === 'library' ? library.map(function (item) { return {path:item.path,links:links.filter(function (link) { return link.path === item.path && link.state === 'confirmed'; })}; }) : Object.keys(paths).map(function(key) { return paths[key]; }).filter(function (item) { return showIgnored || ((assets.flags||{})[item.path] || (artByPath[item.path]||{}).flag) !== 'ignore'; });
+  var previewSequence = React.useRef(0);
+  function showPreview(path) {
+    var request = ++previewSequence.current; setPreviewPath(path); setPreview({loading:true});
+    jget('/disk-ops/assets/preview?path=' + encodeURIComponent(path)).then(function (value) { if (request === previewSequence.current) setPreview(value.preview || value); }).catch(function (error) { if (request === previewSequence.current) setPreview({error:error.message}); });
+  }
+  function button(label,fn,primary,disabled) { return h('button',{type:'button',className:primary?'dsh-disk-primary':'dsh-disk-ghost',disabled:!!disabled,onClick:fn},label); }
+  function chips(values,value,setter) { return h('div',{className:'dsh-disk-chips'},values.map(function (item) { return h('button',{key:item[0],type:'button',className:'dsh-disk-chip'+(value===item[0]?' on':''),onClick:function(){setter(item[0]);}},item[1]); })); }
+  function batchArchive() {
+    var batch = sessions.filter(function (item) { return checked[item.id] && !item.archived && item.running !== true; });
+    setBusy('batch'); var results = [];
+    batch.reduce(function (promise,item) { return promise.then(function () { return jpost('/disk-ops/dsh/session',{session_id:item.id,action:'archive'}).then(function(value) { if (value.ok === false) throw new Error(value.message || '归档失败'); results.push(p(item.title) + '：已归档'); }).catch(function(error){results.push(p(item.title)+'：'+error.message);}); }); },Promise.resolve()).then(function(){return load(true);}).then(function(){ setChecked({}); setNotice(results.join('；') + '。运行中会话已跳过；归档不会释放磁盘。'); }).finally(function(){setBusy('');});
+  }
+  function applyTags(clear) {
+    var ids = Object.keys(checked).filter(function(id){return checked[id];}); if (!ids.length && session) ids=[session.id];
+    var tags = clear === true ? [] : tagInput.split(/[,，]/).map(function(value){return value.trim();}).filter(Boolean);
+    setBusy('tags'); Promise.all(ids.map(function(id){return jpost('/disk-ops/assets/session-meta',{session_id:id,tags:tags});})).then(function(){setTagInput('');return load(true);}).catch(function(error){setNotice(error.message);}).finally(function(){setBusy('');});
+  }
+  function batchCandidates(state) {
+    if (!session) return; var candidates=displayLinks(session.id).filter(function(link){return link.state==='pending';});setBusy('candidates');var failed=[];
+    candidates.reduce(function(promise,link){return promise.then(function(){return jpost('/disk-ops/assets/link',{id:link.id,state:state}).catch(function(error){failed.push(error.message);});});},Promise.resolve()).then(function(){return load(true);}).then(function(){if(failed.length)setNotice(failed.length+' 项未完成：'+failed.join('；'));}).finally(function(){setBusy('');});
+  }
+  var head = h('div',{className:'dsh-disk-dsh-head'},
+    chips([['sessions','会话管理'],['library','跨会话产物库']],view,function(value){setView(value);setPreviewPath('');}),
+    h('div',{className:'dsh-disk-dsh-head-actions'}, h('span',{className:'dsh-disk-status'},loading?'正在更新…':data?'已更新 · '+shortDateTime(data.generated_at):'尚未索引'),button('刷新',function(){load(true);},false,loading),button('关联与版本设置',function(){setShowSettings(!showSettings);}))
+  );
+  var controls = h('div',{className:'dsh-disk-manage-controls'},
+    h('input',{type:props.privacy?'password':'search',className:'dsh-disk-search',value:query,placeholder:view==='sessions'?'搜索会话标题、工作区或标签':'搜索文件名、路径或工作区','aria-label':'搜索会话或产物',onChange:function(event){setQuery(event.target.value);}}),
+    view==='sessions'?chips([['active','活跃'],['archived','已归档'],['all','全部']],filter,setFilter):chips([['all','全部'],['keep','保留'],['missing','缺失'],['shared','多会话引用'],['图片','图片'],['文档','文档'],['PDF','PDF']],type,setType),
+    view==='sessions'?button(favorites?'只看收藏：开':'只看收藏',function(){setFavorites(!favorites);}):button(showIgnored?'显示已忽略：开':'显示已忽略',function(){setShowIgnored(!showIgnored);}));
+  var workspaceList = h('nav',{className:'dsh-disk-card dsh-disk-workspace-nav','aria-label':'工作区筛选'},
+    h('div',{className:'dsh-disk-section-head'},h('b',{},'工作区')),
+    h('button',{type:'button',className:'dsh-disk-workspace-all'+(!wsId?' on':''),onClick:function(){setWsId('');setChecked({});}},'全部工作区'),
+    workspaces.map(function (workspace) { return h('button',{key:workspace.id,type:'button',className:'dsh-disk-ws-row'+(workspace.id===wsId?' on':''),onClick:function(){setWsId(workspace.id);setChecked({});setPreviewPath('');}},h('span',{className:'dsh-disk-ws-name'},p(workspace.title)),h('span',{className:'dsh-disk-meta'},workspace.session_count+' 会话 · '+workspace.artifact_count+' 产物'),workspace.status==='missing-dir'?h('span',{className:'dsh-disk-tag caution'},'目录缺失'):null); }),
+    h('p',{className:'dsh-disk-detail-note'},'归档只收起会话，不释放磁盘。'));
+  var list = h('section',{className:'dsh-disk-card dsh-disk-managed-sessions'},
+    h('div',{className:'dsh-disk-card-head'},h('b',{},'会话 · '+sortedSessions.length),button('批量归档',batchArchive,false,busy!==''||!Object.keys(checked).some(function(id){return checked[id];}))),
+    h('div',{className:'dsh-disk-session-scroll'},sortedSessions.map(function(item) {
+      var relations = displayLinks(item.id); var tags=meta(item).tags||[];
+      return h('div',{key:item.id,className:'dsh-disk-managed-session'+(session&&item.id===session.id?' on':'')},
+        h('input',{type:'checkbox',checked:!!checked[item.id],'aria-label':'选择 '+p(item.title),onChange:function(){setChecked(toggleInSet(checked,item.id));}}),
+        h('button',{type:'button',className:'dsh-disk-session-pick',onClick:function(){setSessionId(item.id);setPreviewPath('');}},
+          h('strong',{},p(item.title || '未命名会话')),h('span',{},shortDateTime(item.last_activity_at||item.created_at)+' · '+linkedPathCount(relations,'delivery','confirmed')+' 产物 · '+linkedPathCount(relations,null,'pending')+' 待确认'),
+          h('span',{className:'dsh-disk-session-badges'}, item.pinned?h('span',{className:'dsh-disk-tag accent'},'固定'):null,item.running===true?h('span',{className:'dsh-disk-tag caution'},'运行中'):null,item.archived?h('span',{className:'dsh-disk-tag muted'},'归档'):null,meta(item).favorite?h('span',{className:'dsh-disk-tag accent'},'收藏'):null,tags.map(function(tag){return h('span',{key:tag,className:'dsh-disk-tag'},p(tag));}))),
       );
-
-  var workspaceView = h('div', { className: 'dsh-disk-ws-layout' },
-    h('div', { className: 'dsh-disk-ws-list dsh-disk-card' },
-      h('div', { className: 'dsh-disk-section-head' }, h('b', {}, '工作区'), h('span', {}, workspaces.length + ' · 按磁盘大小')),
-      workspaceRows.length === 0 ? h('div', { className: 'dsh-disk-empty' }, '没有工作区。') : workspaceRows,
-    ),
-    workspaceDetail,
-  );
-
-  var typeCounts = {};
-  artifacts.forEach(function (item) { typeCounts[item.type] = (typeCounts[item.type] || 0) + 1; });
-  var typeChips = ['all', '文档', '表格', '演示', 'HTML', '图片', '压缩包'].map(function (value) {
-    var label = value === 'all' ? '全部' : value;
-    var count = value === 'all' ? artifacts.length : (typeCounts[value] || 0);
-    return h('button', {
-      key: value, type: 'button',
-      className: 'dsh-disk-chip' + (typeFilter === value ? ' on' : ''),
-      onClick: function () { setTypeFilter(value); },
-    }, label + ' ' + count);
-  });
-
-  var artifactRows = filteredArtifacts.map(function (item) {
-    var selected = artifact && item.path === artifact.path;
-    return h('button', {
-      key: item.path, type: 'button',
-      className: 'dsh-disk-art-row' + (selected ? ' on' : ''),
-      onClick: function () { setArtPath(item.path); },
-    },
-      h('span', { className: 'dsh-disk-art-ico' }, (item.type || '?').slice(0, 1)),
-      h('div', { className: 'dsh-disk-art-main' },
-        h('div', { className: 'dsh-disk-art-name dsh-disk-pii' }, item.name),
-        h('div', { className: 'dsh-disk-art-sub' },
-          h('span', { className: 'dsh-disk-pii' }, item.workspace_title || '未归属'),
-          h('span', {}, ' · '),
-          h('span', { className: 'dsh-disk-pii' }, item.deliveries[0] ? item.deliveries[0].session_title : '会话'),
-          h('span', {}, ' · '),
-          h('span', {}, shortDate(item.delivered_at)),
-        ),
-      ),
-      h('span', { className: 'dsh-disk-art-size' }, formatBytes(item.bytes)),
-      h('span', { className: 'dsh-disk-art-ws dsh-disk-pii' }, item.workspace_title || '—'),
-      h('span', { className: 'dsh-disk-art-date' }, shortDate(item.delivered_at)),
-      h('span', { className: 'dsh-disk-art-tags' },
-        item.sensitive ? h('span', { className: 'dsh-disk-tag danger' }, '敏感') : null,
-        item.exists === false ? h('span', { className: 'dsh-disk-tag caution' }, '缺失') : null,
-        item.session_count > 1 ? h('span', { className: 'dsh-disk-tag accent' }, '重复 ' + item.session_count) : null,
-        item.flag === 'keep' ? h('span', { className: 'dsh-disk-tag success' }, '保留') : null,
-        item.flag === 'ignore' ? h('span', { className: 'dsh-disk-tag muted' }, '忽略') : null,
-      ),
-    );
-  });
-
-  var artifactDetail = artifact === null
-    ? h('div', { className: 'dsh-disk-card dsh-disk-empty' }, '没有匹配的产物。')
-    : h('div', { className: 'dsh-disk-card dsh-disk-art-detail' },
-        h('div', { className: 'dsh-disk-art-detail-kicker' }, '产物详情'),
-        h('div', { className: 'dsh-disk-art-detail-title dsh-disk-pii' }, artifact.name),
-        h('div', { className: 'dsh-disk-art-tags' },
-          h('span', { className: 'dsh-disk-tag muted' }, artifact.type),
-          artifact.sensitive ? h('span', { className: 'dsh-disk-tag danger' }, '敏感') : null,
-          artifact.exists === false ? h('span', { className: 'dsh-disk-tag caution' }, '缺失') : h('span', { className: 'dsh-disk-tag success' }, '存在'),
-          artifact.session_count > 1 ? h('span', { className: 'dsh-disk-tag accent' }, '重复 ' + artifact.session_count) : null,
-        ),
-        h('div', { className: 'dsh-disk-art-path dsh-disk-pii' }, artifact.path),
-        h('div', { className: 'dsh-disk-art-stats' },
-          h('span', {}, '大小 ', h('b', {}, formatBytes(artifact.bytes))),
-          h('span', {}, '交付 ', h('b', {}, artifact.deliveries.length + ' 次')),
-          h('span', {}, '工作区 ', h('b', {}, artifact.workspace_title || '—')),
-          h('span', {}, '最近 ', h('b', {}, shortDate(artifact.delivered_at))),
-        ),
-        h('div', { className: 'dsh-disk-art-actions' },
-          h('button', { type: 'button', className: 'dsh-disk-primary small', onClick: function () { if (artifact.deliveries[0]) openSession(artifact.deliveries[0].session_id); } }, '打开原会话'),
-          h('button', { type: 'button', className: 'dsh-disk-soft small', onClick: function () { reveal(artifact.path); } }, '在 Finder 显示'),
-          h('button', { type: 'button', className: 'dsh-disk-ghost small', onClick: function () { if (navigator.clipboard) navigator.clipboard.writeText(artifact.path).then(function () { setNotice('已复制路径'); }).catch(function () {}); } }, '复制路径'),
-        ),
-        h('div', { className: 'dsh-disk-art-warn' }, '产物是 workspace 文件的引用，不是副本。删除会让会话卡片里的链接失效；P0 只读。'),
-        h('div', { className: 'dsh-disk-detail-subhead' }, '出现在 ' + artifact.deliveries.length + ' 次交付'),
-        artifact.deliveries.slice(0, 5).map(function (delivery) {
-          return h('button', {
-            key: delivery.session_id + ':' + delivery.presented_at, type: 'button', className: 'dsh-disk-delivery',
-            onClick: function () { openSession(delivery.session_id); },
-          },
-            h('span', { className: 'dsh-disk-pii' }, delivery.session_title),
-            h('span', {}, shortDate(delivery.presented_at)),
-          );
-        }),
-        h('div', { className: 'dsh-disk-art-flag-actions' },
-          h('button', {
-            type: 'button', className: 'dsh-disk-ghost small' + (artifact.flag === 'keep' ? ' on' : ''),
-            onClick: function () { flag(artifact.path, artifact.flag === 'keep' ? 'clear' : 'keep'); },
-          }, artifact.flag === 'keep' ? '取消保留' : '标记保留'),
-          h('button', {
-            type: 'button', className: 'dsh-disk-ghost small' + (artifact.flag === 'ignore' ? ' on' : ''),
-            onClick: function () { flag(artifact.path, artifact.flag === 'ignore' ? 'clear' : 'ignore'); },
-          }, artifact.flag === 'ignore' ? '取消忽略' : '忽略'),
-        ),
-        h('div', { className: 'dsh-disk-art-note' }, '删除按钮 P1 才会出现，并且必须显示“会断开会话卡片链接”。P0 不提供任何产物删除。'),
-      );
-
-  var artifactsView = h('div', { className: 'dsh-disk-art-layout' },
-    h('div', { className: 'dsh-disk-card dsh-disk-art-list' },
-      h('div', { className: 'dsh-disk-art-toolbar' },
-        h('input', {
-          className: 'dsh-disk-search', type: 'search', placeholder: '搜索文件名或路径（不搜消息正文）',
-          value: query, onChange: function (event) { setQuery(event.target.value); },
-        }),
-        h('div', { className: 'dsh-disk-chips' }, typeChips,
-          h('button', { type: 'button', className: 'dsh-disk-chip danger' + (onlySensitive ? ' on' : ''), onClick: function () { setOnlySensitive(!onlySensitive); } }, '只看敏感'),
-          h('button', { type: 'button', className: 'dsh-disk-chip' + (onlyMissing ? ' on' : ''), onClick: function () { setOnlyMissing(!onlyMissing); } }, '缺失'),
-          h('button', { type: 'button', className: 'dsh-disk-chip' + (onlyDup ? ' on' : ''), onClick: function () { setOnlyDup(!onlyDup); } }, '重复'),
-        ),
-      ),
-      h('div', { className: 'dsh-disk-art-head' },
-        h('span', {}), h('span', {}, '名称'), h('span', { className: 'right' }, '大小'), h('span', {}, '工作区'), h('span', {}, '日期'), h('span', { className: 'right' }, '标签'),
-      ),
-      artifactRows.length === 0 ? h('div', { className: 'dsh-disk-empty' }, '没有匹配的产物。') : artifactRows,
-      h('div', { className: 'dsh-disk-art-foot' }, '显示 ' + filteredArtifacts.length + ' / ' + artifacts.length + ' 个 · 按最近交付排序'),
-    ),
-    artifactDetail,
-  );
-
-  var headerActions = h('div', { className: 'dsh-disk-dsh-head' },
-    h('div', { className: 'dsh-disk-dsh-tabs' },
-      h('button', { type: 'button', className: 'dsh-disk-subtab' + (sub === 'workspace' ? ' on' : ''), onClick: function () { setSub('workspace'); } }, '工作区'),
-      h('button', { type: 'button', className: 'dsh-disk-subtab' + (sub === 'artifacts' ? ' on' : ''), onClick: function () { setSub('artifacts'); } }, '产物库'),
-    ),
-    h('div', { className: 'dsh-disk-dsh-head-actions' },
-      loading ? h('span', { className: 'dsh-disk-status' }, '索引中…') : h('span', { className: 'dsh-disk-status' }, data && data.cached ? '缓存命中' : '已索引'),
-      h('button', { type: 'button', className: 'dsh-disk-ghost small', onClick: function () { loadDsh(true); }, disabled: loading }, '刷新索引'),
-    ),
-  );
-
-  if (loading && data === null) {
-    return h('div', { className: 'dsh-disk-dsh' },
-      headerActions,
-      h('div', { className: 'dsh-disk-skeleton' }, '正在索引 DSH 会话与产物…'),
-    );
+    }),sortedSessions.length?null:h('div',{className:'dsh-disk-empty'},'当前筛选没有会话。')),
+    h('div',{className:'dsh-disk-inline-form'},h('input',{type:props.privacy?'password':'text',className:'dsh-disk-search',value:tagInput,placeholder:'标签，以逗号分隔','aria-label':'会话标签',onChange:function(event){setTagInput(event.target.value);}}),button('设置标签',applyTags,false,busy!==''||!tagInput.trim()),button('清除标签',function(){applyTags(true);},false,busy!==''||!session&&!Object.keys(checked).length)));
+  var previewNode = previewPath ? h('section',{className:'dsh-disk-preview'},
+    h('div',{className:'dsh-disk-card-head'},h('strong',{},p(baseName(previewPath))+(preview&&preview.saved_version?' · 保存版本':'')),button('关闭预览',function(){++previewSequence.current;setPreviewPath('');setPreview(null);})),
+    props.privacy?h('div',{className:'dsh-disk-notice'},'隐私模式已隐藏预览内容。'):preview&&preview.loading?h('div',{},'正在读取…'):preview&&preview.error?h('div',{className:'dsh-disk-error'},preview.error):preview&&preview.kind==='image'?h('img',{src:preview.data_url,alt:'产物预览',className:'dsh-disk-preview-image'}):h('pre',{className:'dsh-disk-preview-text'},preview&&(preview.text||preview.message)||'此格式请在系统应用中查看。'),
+    preview&&preview.truncated?h('div',{className:'dsh-disk-notice'},'仅显示内容片段。'):null,
+    button('在 Finder 显示',function(){reveal(previewPath);}),
+    button('保存当前内容版本',function(){action('/disk-ops/assets/version',{path:previewPath,session_id:view==='sessions'&&session?session.id:((links.filter(function(link){return link.path===previewPath&&link.state==='confirmed';})[0]||{}).session_id)},previewPath);},false,busy!==''),
+    h('div',{className:'dsh-disk-detail-note'},'普通项目为当前文件引用。现在保存的是当前内容，不能代表过去的交付版本。'),
+    versions.filter(function(version){return (version.path||version.original_path)===previewPath;}).map(function(version){return h('div',{key:version.id,className:'dsh-disk-version'},'已保存 · '+shortDateTime(version.saved_at)+' · '+formatBytes(version.bytes||version.size),button('查看保存版本',function(){var request=++previewSequence.current;setPreview({loading:true});jget('/disk-ops/assets/preview?version_id='+encodeURIComponent(version.id)).then(function(value){if(request===previewSequence.current)setPreview(Object.assign({},value.preview||value,{saved_version:true}));}).catch(function(error){if(request===previewSequence.current)setPreview({error:error.message});});}));})
+  ) : null;
+  function pathRow(item) {
+    var artifact=artByPath[item.path]; var currentFlag=(assets.flags||{})[item.path] || artifact && artifact.flag;
+    return h('div',{key:item.path,className:'dsh-disk-linked-file'},
+      h('button',{type:'button',className:'dsh-disk-file-pick',onClick:function(){showPreview(item.path);}},h('strong',{},p(baseName(item.path))),h('span',{className:'dsh-disk-meta'},p(truncatePath(item.path,70))),artifact?h('span',{},formatBytes(artifact.bytes)+' · '+(artifact.exists===false?'缺失或不可读取':'当前文件')):null),
+      item.links.map(function(link){return h('div',{key:link.id,className:'dsh-disk-link-evidence'},h('span',{className:'dsh-disk-tag '+(link.state==='pending'?'caution':'accent')},link.state==='rejected'?'已排除':link.state==='pending'?'待确认':link.relation==='delivery'?'交付过':link.relation==='modified'?'修改过':'已关联'),h('span',{},p(link.reason||link.source||'关联记录')),link.state==='pending'?h('div',{className:'dsh-disk-inline-actions'},button('确认关联',function(){action('/disk-ops/assets/link',{id:link.id,state:'confirmed'},link.id);},false,busy!==''),button('排除',function(){action('/disk-ops/assets/link',{id:link.id,state:'rejected'},link.id);},false,busy!=='')):link.state==='rejected'?button('恢复为待确认',function(){action('/disk-ops/assets/link',{id:link.id,state:'pending'},link.id);},false,busy!==''):null);}),
+      h('div',{className:'dsh-disk-inline-actions'},button(currentFlag==='keep'?'取消保留':'标记保留',function(){flag(item.path,currentFlag==='keep'?'clear':'keep');}),button(currentFlag==='ignore'?'取消忽略':'忽略',function(){flag(item.path,currentFlag==='ignore'?'clear':'ignore');}),artifact&&artifact.session_count>1?h('span',{className:'dsh-disk-tag accent'},'多会话引用 '+artifact.session_count):null),
+      artifact?h('details',{},h('summary',{},'交付来源 · '+artifact.deliveries.length+' 次'),artifact.deliveries.map(function(delivery,index){return h('button',{key:index,type:'button',className:'dsh-disk-delivery',onClick:function(){openSession(delivery.session_id);}},p(delivery.session_title)+' · '+shortDateTime(delivery.presented_at));})):null);
   }
-
-  if (error !== '' && (data === null || data.ok === false)) {
-    return h('div', { className: 'dsh-disk-dsh' },
-      headerActions,
-      h('div', { className: 'dsh-disk-error' }, error,
-        h('button', { type: 'button', className: 'dsh-disk-link', onClick: function () { loadDsh(true); } }, '重试'),
-      ),
-    );
-  }
-
-  return h('div', { className: 'dsh-disk-dsh' },
-    headerActions,
-    notice !== '' ? h('div', { className: 'dsh-disk-notice' }, notice) : null,
-    data && data.error && data.ok !== false ? h('div', { className: 'dsh-disk-notice' }, data.error) : null,
-    strip,
-    totalLine,
-    infoBar,
-    sub === 'workspace' ? workspaceView : artifactsView,
-  );
+  var detail = h('section',{className:'dsh-disk-card dsh-disk-session-detail'},
+    session?h('div',{},h('h3',{},p(session.title)),h('div',{className:'dsh-disk-meta'},'最近活动 '+shortDateTime(session.last_activity_at||session.created_at)),
+      h('div',{className:'dsh-disk-inline-actions'},button('打开会话',function(){openSession(session.id);},true),button(session.archived?'取消归档':'归档',function(){sessionAction(session,session.archived?'unarchive':'archive');},false,busy!==''||session.running===true&&!session.archived),button(session.pinned?'取消固定':'固定',function(){sessionAction(session,session.pinned?'unpin':'pin');},false,busy!==''||session.archived&&!session.pinned),button(meta(session).favorite?'取消收藏':'收藏',function(){sessionMeta(session.id,{favorite:!meta(session).favorite});},false,busy!=='')),
+      session.parent_session?button('打开来源会话',function(){openSession(session.parent_session);}):null,
+      chips([['delivery','交付产物'],['files','关联文件'],['pending','待确认'],['rejected','已排除']],detailTab,function(value){setDetailTab(value);setPreviewPath('');}),
+      button(showIgnored?'显示已忽略：开':'显示已忽略',function(){setShowIgnored(!showIgnored);}),
+      h('div',{className:'dsh-disk-inline-form'},h('input',{type:props.privacy?'password':'text',className:'dsh-disk-search',value:manualPath,placeholder:'手动关联：输入文件绝对路径','aria-label':'手动关联文件路径',onChange:function(event){setManualPath(event.target.value);}}),button('关联',function(){action('/disk-ops/assets/link',{session_id:session.id,path:manualPath},'manual').then(function(success){if(success)setManualPath('');});},false,busy!==''||!manualPath.trim())),
+      detailTab==='pending'?h('div',{className:'dsh-disk-inline-actions'},button('确认本会话候选',function(){batchCandidates('confirmed');},false,busy!==''||!selectedPaths.length),button('排除本会话候选',function(){batchCandidates('rejected');},false,busy!==''||!selectedPaths.length)):null,
+      selectedPaths.map(pathRow),selectedPaths.length?null:h('div',{className:'dsh-disk-empty'},detailTab==='pending'?'没有待确认关联。可在设置中启用工作区发现。':'当前分组没有文件。'),previewNode
+    ):h('div',{className:'dsh-disk-empty'},'选择一个会话查看其产物与关联文件。'));
+  var tracking = data && data.tracking || {};
+  var coverageLabels = {active:'已启用',partial:'部分覆盖',paused:'已暂停',stopped:'已停止',unavailable:'宿主未提供'};
+  var trackingNode = h('div',{className:'dsh-disk-notice',role:'status'},'自动关联：'+(coverageLabels[tracking.coverage||tracking.state]||'尚未建立观察')+' · '+(tracking.watched_workspaces||0)+' / '+(tracking.selected_workspaces||0)+' 工作区 · 最近补查 '+shortDateTime(tracking.last_scan_at),tracking.gap?h('div',{},'记录缺口自 '+shortDateTime(tracking.gap.since)+'：'+p(tracking.gap.reason)):null,tracking.error?h('div',{className:'dsh-disk-error'},p(tracking.error)):null,tracking.gap||tracking.error?button('重新补查',function(){action('/disk-ops/assets/discover',{workspace_ids:settings.workspace_ids||[]},'discover');},false,busy!==''||!(settings.workspace_ids||[]).length):null);
+  var settingsNode = showSettings?h('section',{className:'dsh-disk-card dsh-disk-settings'},
+    h('h3',{},'关联与版本设置'),h('div',{className:'dsh-disk-notice'},'明确交付自动关联；时间匹配仅为候选。普通关联不复制文件。'),
+    button(settings.tracking_enabled?'暂停后台发现':'启用后台发现',function(){action('/disk-ops/assets/settings',{tracking_enabled:!settings.tracking_enabled});},false,busy!==''),
+    workspaces.filter(function(item){return item.path;}).map(function(item){return h('label',{key:item.id,className:'dsh-disk-workspace-toggle'},h('input',{type:'checkbox',checked:(settings.workspace_ids||[]).indexOf(item.id)!==-1,onChange:function(){var ids=(settings.workspace_ids||[]).slice();var index=ids.indexOf(item.id);if(index===-1)ids.push(item.id);else ids.splice(index,1);action('/disk-ops/assets/settings',{workspace_ids:ids});}}),p(item.title));}),
+    h('label',{},'候选补查天数 ',h('input',{type:'number',min:1,max:365,value:historyDays,onChange:function(event){setHistoryDays(event.target.value);}})),
+    button('保存补查范围',function(){action('/disk-ops/assets/settings',{history_days:Number(historyDays),extra_roots:extraRootsText.split('\n').map(function(path){return path.trim();}).filter(Boolean)});},false,busy!==''||Number(historyDays)<1||Number(historyDays)>365),
+    h('label',{},'额外允许的目录（每行一个绝对路径）',h('textarea',{className:'dsh-disk-search',value:props.privacy?'隐私模式已隐藏额外目录':extraRootsText,readOnly:props.privacy,onChange:function(event){setExtraRootsText(event.target.value);},rows:2})),
+    button('补查选定工作区',function(){action('/disk-ops/assets/discover',{workspace_ids:settings.workspace_ids||[]},'discover');},false,busy!==''||!(settings.workspace_ids||[]).length),
+    h('div',{className:'dsh-disk-detail-note'},'插件停用或 DSH 退出后停止发现；下次启动可补查，无法重建未记录的完整修改历史。'),
+    h('div',{className:'dsh-disk-inline-form'},h('label',{},'单文件 MB ',h('input',{type:'number',min:1,value:budget.file,onChange:function(event){setBudget(Object.assign({},budget,{file:event.target.value}));}})),h('label',{},'合计 MB ',h('input',{type:'number',min:1,value:budget.total,onChange:function(event){setBudget(Object.assign({},budget,{total:event.target.value}));}})),button('保存版本预算',function(){action('/disk-ops/assets/settings',{max_file_bytes:Number(budget.file)*1000000,max_total_bytes:Number(budget.total)*1000000});},false,busy!=='')),
+    h('div',{className:'dsh-disk-meta'},'当前预算：单文件 '+formatBytes(settings.max_file_bytes||50000000)+' / 合计 '+formatBytes(settings.max_total_bytes||500000000)+'。超额拒绝保存，不自动删除旧版本。')):null;
+  return h('div',{className:'dsh-disk-dsh'},head,notice?h('div',{className:'dsh-disk-notice',role:'status'},props.privacy?'操作状态已更新；隐私模式隐藏详细信息。':notice):null,trackingNode,settingsNode,controls,
+    !data&&loading?h('div',{className:'dsh-disk-skeleton'},'正在索引会话与产物…'):h('div',{className:'dsh-disk-management '+(view==='library'?'library':'')},workspaceList,view==='sessions'?list:null,view==='sessions'?detail:h('section',{className:'dsh-disk-card dsh-disk-library'},h('h3',{},'产物库 · '+selectedPaths.length),h('div',{className:'dsh-disk-detail-note'},'当前文件引用，不是历史快照。工作区筛选在左侧。'),previewNode,selectedPaths.map(pathRow),selectedPaths.length?null:h('div',{className:'dsh-disk-empty'},'没有匹配的产物。'))));
 }
 
 function DiskIcon() {

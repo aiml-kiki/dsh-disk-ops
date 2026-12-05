@@ -48,11 +48,7 @@ try {
 
 const entries = run('tar', ['-tzf', tarball]).trim().split('\n').filter(Boolean);
 const docs = entries.filter((entry) => entry.startsWith('package/docs/')).sort();
-const expectedDocs = [
-  'package/docs/artifacts-0.2.png',
-  'package/docs/dsh-0.2.png',
-  'package/docs/home-0.2.png',
-];
+const expectedDocs = JSON.parse(await readFile(join(root, 'screenshots.json'), 'utf8')).map((path) => `package/${path}`);
 check(docs.length === expectedDocs.length && expectedDocs.every((name) => docs.includes(name)), 'only the 3 public docs are packaged');
 const forbidden = entries.filter((entry) =>
   /package\/(src|tests|dist|node_modules)\//.test(entry)

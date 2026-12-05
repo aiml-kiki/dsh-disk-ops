@@ -3,6 +3,7 @@ dist/
 build/
 npm-cache/
 .DS_Store
+.dsh/analysis/
 
 # Internal design-review drafts (contain real workspace names; keep local)
 docs/ui-*.md

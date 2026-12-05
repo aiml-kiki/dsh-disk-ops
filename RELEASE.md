@@ -16,8 +16,8 @@ git status -sb                     # 确认没有落后 origin/main
 - `package.json` 版本只增不减；**同一版本永远不要重复 publish**。
 - `CHANGELOG.md` 顶部要有当前版本小节。
 - README 引用的图片必须存在，且图片已经脱敏（不要出现真实工作区名、`/Users/<name>`、会话标题、产物名）。
-- 内部设计稿不要进 npm 包；`scripts/publish.mjs` 的 `publicDocs` 只允许：
-  `docs/home-0.2.png`、`docs/dsh-0.2.png`、`docs/artifacts-0.2.png`。
+- 内部设计稿不要进 npm 包；`scripts/publish.mjs` 只打包 `screenshots.json` 中的公开 PNG：
+  `docs/home-0.3.png`、`docs/dsh-0.3.png`、`docs/artifacts-0.3.png`。
 - 仓库根的 `cordis.patch.yml` 必须是发布形态（`name: dsh-disk-ops`），**不能**含 `file://`；本地安装会覆盖它，提交前用：
   `cp cordis.patch.publish.yml cordis.patch.yml`
 

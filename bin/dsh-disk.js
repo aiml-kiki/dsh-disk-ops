@@ -118,6 +118,8 @@ try {
         for (const item of plan.items.slice(0, 40)) {
           console.log(`${String(item.id).padStart(3)}  ${formatBytes(item.size).padStart(10)}  ${item.path}`);
         }
+        console.log('DSH 关联仅检查本地已知记录；关联检查可能不完整。');
+        for (const item of plan.skipped) console.log(`跳过 ${item.path} — ${item.reason}`);
         console.log(`\n执行：dsh-disk clean --confirm ${plan.token}`);
       }
       process.exit(0);
@@ -130,7 +132,7 @@ try {
     if (json) {
       printJson(result);
     } else {
-      console.log(`已移入废纸篓：${result.trashed.length} 项 · 释放 ${formatBytes(result.total)}`);
+      console.log(`已移入废纸篓：${result.trashed.length} 项 · ${formatBytes(result.total)}。移入废纸篓不等于空间已释放。`);
       for (const item of result.skipped) console.log(`跳过 ${item.path} — ${item.reason}`);
     }
     process.exit(0);

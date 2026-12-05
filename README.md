@@ -7,7 +7,7 @@ DSH Desktop 的本机磁盘与历史资产插件（[aiml-kiki/dsh-disk-ops](http
 - **空间清理**：容量、空间地图 / 大小列表、目录内容 / 大文件、清理建议与完整计划复核。检查 DSH 交付关联后移入废纸篓。
 - **DSH 会话与产物**：工作区筛选、会话搜索与整理、对应产物和关联文件、候选确认、本地预览及独立保存版本。
 
-> 会话归档不释放磁盘。普通产物是文件引用；独立版本由用户主动保存。移入废纸篓也不等于立即释放磁盘空间。0.3.x 尚未发布到 registry，下面的公开 0.2.1 安装入口不包含本轮新功能。
+> 会话归档不释放磁盘。普通产物是文件引用；独立版本由用户主动保存。移入废纸篓也不等于立即释放磁盘空间。0.3.4 已发布到 npm registry；下面安装入口即当前版本。
 
 ### 为什么选 dsh-disk-ops
 
@@ -72,12 +72,14 @@ plugin_manager install_bundle target="$PWD"
 发布版（npm registry）：
 
 ```text
-plugin_manager install_bundle target="dsh-disk-ops@0.2.1" registry="https://registry.npmjs.org"
+plugin_manager install_bundle target="dsh-disk-ops@0.3.4" registry="https://registry.npmjs.org"
 ```
 
 发布流程、检查清单与市场索引见 [PUBLISH.md](PUBLISH.md)；完整发布/提交流程见 [RELEASE.md](RELEASE.md)。
 
-GitHub Release：<https://github.com/aiml-kiki/dsh-disk-ops/releases/tag/v0.2.1>
+npm 包页：<https://www.npmjs.com/package/dsh-disk-ops/v/0.3.4>
+
+GitHub 仓库：<https://github.com/aiml-kiki/dsh-disk-ops>
 
 插件市场索引：`https://cdn.jsdelivr.net/gh/aiml-kiki/dsh-disk-ops@main/market/index.json`
 

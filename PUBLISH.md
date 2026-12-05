@@ -69,6 +69,15 @@ node scripts/publish.mjs           # 构建 + 29 个测试 + 打包 + 校验
 plugin_manager install_bundle target="$PWD/build/dsh-disk-ops-0.2.0.tgz"
 ```
 
+## 0.3.4 发布状态（2026-12-05）
+
+- **已发布到 npm**：`dsh-disk-ops@0.3.4`，`dist-tags.latest = 0.3.4`。
+  - 包页：https://www.npmjs.com/package/dsh-disk-ops/v/0.3.4
+  - tarball：https://registry.npmjs.org/dsh-disk-ops/-/dsh-disk-ops-0.3.4.tgz
+- 本版包含：清理计划撤销/废纸篓恢复、DSH 索引 5 分钟合并失效、建议检查排版、地图标签 HTML 覆盖层、工作区信息面板、产物库右侧独立滚动。
+- 发布包 32 files / 1.0 MB unpacked；`npm run release:verify` 通过，包含 3 张示例数据截图。
+- GitHub tag / Release 与社区目录 PR 需在 npm 发布后继续完成；当前 npm 已可安装。
+
 ## 0.2.1 发布状态（2026-11-29）
 
 - **已发布到 npm**：`dsh-disk-ops@0.2.1`，`dist-tags.latest = 0.2.1`。

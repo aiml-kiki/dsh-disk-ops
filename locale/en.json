@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Disk Space",
-    "description": "Review macOS disk cleanup and manage DSH sessions, related files, previews and independent saved versions."
+    "description": "Review macOS disk usage, create an auditable cleanup plan with trash undo, and manage DSH workspaces, sessions, artifacts and saved versions."
   }
 }

@@ -36,7 +36,7 @@ const index = {
       title: { en: 'Disk Space', zh: '磁盘空间' },
       description: {
         en: pkg.description,
-        zh: '用树图查看磁盘占用并生成可审计的清理计划；同时查看 DSH 工作区健康、归档/固定历史会话、只读产物库。仅支持 macOS。',
+        zh: '用树图查看磁盘占用，生成可审计且可撤回的清理计划；同时查看 DSH 工作区健康、归档/固定历史会话、只读产物库。仅支持 macOS。',
       },
       author: pkg.author,
       icon: iconUrl,

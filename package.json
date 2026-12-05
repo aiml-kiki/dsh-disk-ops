@@ -1,7 +1,7 @@
 {
   "name": "dsh-disk-ops",
   "version": "0.3.4",
-  "description": "Reviewed macOS disk cleanup with DSH session/file associations, local artifact previews and user-saved versions.",
+  "description": "Reviewed macOS disk cleanup with undoable trash, DSH workspace/session health, archive/pin, and a read-only artifact library.",
   "type": "module",
   "main": "lib/index.js",
   "exports": {

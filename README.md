@@ -1,13 +1,15 @@
 # dsh-disk-ops
 
+> **清理 Mac，但不碰你的交付物。** 树图找空间 → 可审计计划 → 废纸篓可撤回；同时管理 DSH 工作区、会话和产物。
+
 DSH Desktop 的本机磁盘与历史资产插件（[aiml-kiki/dsh-disk-ops](https://github.com/aiml-kiki/dsh-disk-ops)）。
 
-0.3.4 源码版同时优化两个方向，默认仍进入 Mac 清理：
+0.3.5 源码版同时优化两个方向，默认仍进入 Mac 清理：
 
 - **空间清理**：容量、空间地图 / 大小列表、目录内容 / 大文件、清理建议与完整计划复核。检查 DSH 交付关联后移入废纸篓。
 - **DSH 会话与产物**：工作区筛选、会话搜索与整理、对应产物和关联文件、候选确认、本地预览及独立保存版本。
 
-> 会话归档不释放磁盘。普通产物是文件引用；独立版本由用户主动保存。移入废纸篓也不等于立即释放磁盘空间。0.3.4 已发布到 npm registry；下面安装入口即当前版本。
+> 会话归档不释放磁盘。普通产物是文件引用；独立版本由用户主动保存。移入废纸篓也不等于立即释放磁盘空间。0.3.5 已发布到 npm registry；下面安装入口即当前版本。
 
 ### 为什么选 dsh-disk-ops
 
@@ -22,7 +24,15 @@ DSH Desktop 的本机磁盘与历史资产插件（[aiml-kiki/dsh-disk-ops](http
 
 ![DSH 会话与产物](docs/dsh-0.3.png)
 
-## 0.3.4 使用流程与边界
+## 30 秒安装
+
+```text
+plugin_manager install_bundle target="dsh-disk-ops@0.3.5" registry="https://registry.npmjs.org"
+```
+
+打开侧栏「磁盘空间」→ 空间清理或 DSH 会话与产物。只有点击「确认移入废纸篓」才会移动文件；撤销在清理结果和最近清理中。
+
+## 0.3.5 使用流程与边界
 
 ### 空间清理
 
@@ -72,12 +82,12 @@ plugin_manager install_bundle target="$PWD"
 发布版（npm registry）：
 
 ```text
-plugin_manager install_bundle target="dsh-disk-ops@0.3.4" registry="https://registry.npmjs.org"
+plugin_manager install_bundle target="dsh-disk-ops@0.3.5" registry="https://registry.npmjs.org"
 ```
 
 发布流程、检查清单与市场索引见 [PUBLISH.md](PUBLISH.md)；完整发布/提交流程见 [RELEASE.md](RELEASE.md)。
 
-npm 包页：<https://www.npmjs.com/package/dsh-disk-ops/v/0.3.4>
+npm 包页：<https://www.npmjs.com/package/dsh-disk-ops/v/0.3.5>
 
 GitHub 仓库：<https://github.com/aiml-kiki/dsh-disk-ops>
 

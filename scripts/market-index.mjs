@@ -33,7 +33,7 @@ const index = {
   plugins: [
     {
       name: pkg.name,
-      title: { en: 'Disk Space', zh: '磁盘空间' },
+      title: { en: 'Disk Space & DSH Assets', zh: '磁盘空间与 DSH 资产' },
       description: {
         en: pkg.description,
         zh: '用树图查看磁盘占用，生成可审计且可撤回的清理计划；同时查看 DSH 工作区健康、归档/固定历史会话、只读产物库。仅支持 macOS。',

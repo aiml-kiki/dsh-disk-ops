@@ -31,8 +31,8 @@
     {
       "name": "dsh-disk-ops",
       "title": {
-        "en": "Disk Space",
-        "zh": "磁盘空间"
+        "en": "Disk Space & DSH Assets",
+        "zh": "磁盘空间与 DSH 资产"
       },
       "description": {
         "en": "Reviewed macOS disk cleanup with undoable trash, DSH workspace/session health, archive/pin, and a read-only artifact library.",
@@ -64,13 +64,13 @@
           "macos"
         ],
         "sortKeys": {
-          "updated": 1796483785
+          "updated": 1796490445
         }
       },
       "versions": [
         {
-          "version": "0.3.4",
-          "publishTimestamp": 1796483785,
+          "version": "0.3.5",
+          "publishTimestamp": 1796490445,
           "source": {
             "type": "npm"
           },
